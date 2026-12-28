@@ -16,7 +16,7 @@ jobs:
         run: git clone --recursive --shallow-submodules --depth=1 https://github.com/DrKLO/Telegram.git tg
       - name: Aplicar a modificação
         working-directory: tg
-        run: git apply --recount ../meu/telegram-mkv.patch
+        run: git apply ../meu/telegram-mkv.patch
       - name: Configurar api_id e api_hash
         working-directory: tg
         env:
