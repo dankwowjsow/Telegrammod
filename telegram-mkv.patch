@@ -1,0 +1,199 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/SharedConfig.java b/TMessagesProj/src/main/java/org/telegram/messenger/SharedConfig.java
+index f0c98d1..a3664a0 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/SharedConfig.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/SharedConfig.java
+@@ -295,7 +295,7 @@ public class SharedConfig {
+     public static boolean noSoundHintShowed = false;
+     public static boolean streamMedia = true;
+     public static boolean streamAllVideo = false;
+-    public static boolean streamMkv = false;
++    public static boolean streamMkv = true;
+     public static boolean saveStreamMedia = true;
+     public static boolean pauseMusicOnRecord = false;
+     public static boolean pauseMusicOnMedia = false;
+@@ -629,7 +629,7 @@ public class SharedConfig {
+             compactMode = preferences.getBoolean("compactMode", false);
+             forceDisableTabletMode = preferences.getBoolean("forceDisableTabletMode", false);
+             streamAllVideo = preferences.getBoolean("streamAllVideo", BuildVars.DEBUG_VERSION);
+-            streamMkv = preferences.getBoolean("streamMkv", false);
++            streamMkv = preferences.getBoolean("streamMkv", true);
+             suggestStickers = preferences.getInt("suggestStickers", 0);
+             suggestAnimatedEmoji = preferences.getBoolean("suggestAnimatedEmoji", true);
+             overrideDevicePerformanceClass = preferences.getInt("overrideDevicePerformanceClass", -1);
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Components/TrackMenu.java b/TMessagesProj/src/main/java/org/telegram/ui/Components/TrackMenu.java
+new file mode 100644
+index 0000000..6eeaf9d
+--- /dev/null
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Components/TrackMenu.java
+@@ -0,0 +1,86 @@
++package org.telegram.ui.Components;
++
++import android.content.Context;
++import android.graphics.Color;
++import android.view.Gravity;
++import android.view.View;
++import android.view.ViewGroup;
++import android.widget.TextView;
++
++import androidx.media3.common.C;
++import androidx.media3.common.Format;
++import androidx.media3.common.TrackSelectionOverride;
++import androidx.media3.common.Tracks;
++import androidx.media3.common.text.Cue;
++import androidx.media3.common.text.CueGroup;
++
++import org.telegram.ui.ActionBar.AlertDialog;
++
++import java.util.ArrayList;
++import java.util.Locale;
++
++/** Audio and subtitle choice for the video viewer. Text subtitles only (not PGS images). */
++public class TrackMenu {
++    private TextView subtitles;
++
++    public void showCues(ViewGroup parent, CueGroup group) {
++        StringBuilder text = new StringBuilder();
++        for (Cue cue : group.cues) {
++            if (cue.text == null) continue;
++            if (text.length() > 0) text.append('\n');
++            text.append(cue.text);
++        }
++        if (subtitles == null) {
++            if (text.length() == 0) return;
++            subtitles = new TextView(parent.getContext());
++            subtitles.setTextColor(Color.WHITE);
++            subtitles.setTextSize(18);
++            subtitles.setGravity(Gravity.CENTER);
++            subtitles.setShadowLayer(6, 0, 0, Color.BLACK);
++            parent.addView(subtitles, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.BOTTOM, 16, 0, 16, 96));
++        }
++        subtitles.setText(text);
++        subtitles.setVisibility(text.length() == 0 ? View.GONE : View.VISIBLE);
++    }
++
++    public void clear() {
++        if (subtitles != null) subtitles.setVisibility(View.GONE);
++    }
++
++    public AlertDialog.Builder dialog(Context context, VideoPlayer video) {
++        ArrayList<CharSequence> names = new ArrayList<>();
++        ArrayList<Runnable> actions = new ArrayList<>();
++        if (video != null && video.player != null) {
++            for (Tracks.Group group : video.player.getCurrentTracks().getGroups()) {
++                int type = group.getType();
++                if (type != C.TRACK_TYPE_AUDIO && type != C.TRACK_TYPE_TEXT) continue;
++                for (int i = 0; i < group.length; i++) {
++                    if (!group.isTrackSupported(i)) continue;
++                    Format f = group.getTrackFormat(i);
++                    String name = f.label != null ? f.label
++                            : f.language != null ? new Locale(f.language).getDisplayLanguage() : "Faixa " + (names.size() + 1);
++                    names.add((group.isTrackSelected(i) ? "✓ " : "") + (type == C.TRACK_TYPE_AUDIO ? "Áudio: " : "Legenda: ") + name);
++                    final int index = i;
++                    actions.add(() -> {
++                        if (video.player == null) return;
++                        video.player.setTrackSelectionParameters(video.player.getTrackSelectionParameters().buildUpon()
++                                .setTrackTypeDisabled(type, false)
++                                .setOverrideForType(new TrackSelectionOverride(group.getMediaTrackGroup(), index))
++                                .build());
++                    });
++                }
++            }
++            names.add("Desligar legendas");
++            actions.add(() -> {
++                if (video.player == null) return;
++                video.player.setTrackSelectionParameters(video.player.getTrackSelectionParameters().buildUpon()
++                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build());
++                clear();
++            });
++        }
++        AlertDialog.Builder builder = new AlertDialog.Builder(context);
++        builder.setTitle("Áudio e legendas");
++        builder.setItems(names.toArray(new CharSequence[0]), (d, which) -> actions.get(which).run());
++        return builder;
++    }
++}
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Components/VideoPlayer.java b/TMessagesProj/src/main/java/org/telegram/ui/Components/VideoPlayer.java
+index ebee685..3921b7e 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Components/VideoPlayer.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Components/VideoPlayer.java
+@@ -163,6 +163,12 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
+     }
+ 
+     public ExoPlayer player;
++    public java.util.function.Consumer<androidx.media3.common.text.CueGroup> cuesListener;
++
++    @Override
++    public void onCues(androidx.media3.common.text.CueGroup cueGroup) {
++        if (cuesListener != null) cuesListener.accept(cueGroup);
++    }
+     private ExoPlayer audioPlayer;
+     private DefaultBandwidthMeter bandwidthMeter;
+     private MappingTrackSelector trackSelector;
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/PhotoViewer.java b/TMessagesProj/src/main/java/org/telegram/ui/PhotoViewer.java
+index cf5884d..2280155 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/PhotoViewer.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/PhotoViewer.java
+@@ -2152,6 +2152,8 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
+     private final static int gallery_menu_chromecast = 24;
+     private final static int gallery_menu_create_sticker = 25;
+     private final static int gallery_menu_live_captions = 126;
++    private final static int gallery_menu_tracks = 127;
++    private final org.telegram.ui.Components.TrackMenu trackMenu = new org.telegram.ui.Components.TrackMenu();
+ 
+     // Live captions of the video being watched (VideoPlayerCaptions): their item in the player's menu, as in calls
+     private org.telegram.ui.Components.VideoPlayerCaptions playerCaptions;
+@@ -5595,6 +5597,8 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
+                     }
+                 } else if (id == gallery_menu_share || id == gallery_menu_share2) {
+                     onSharePressed();
++                } else if (id == gallery_menu_tracks) {
++                    showAlertDialog(trackMenu.dialog(parentActivity, videoPlayer));
+                 } else if (id == gallery_menu_openin) {
+                     try {
+                         if (isEmbedVideo) {
+@@ -5987,6 +5991,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
+                 menuItem.toggleSubMenu();
+             }
+         });
++        menuItem.addSubItem(gallery_menu_tracks, R.drawable.msg_openin, "Áudio e legendas").setColors(0xfffafafa, 0xfffafafa);
+         galleryGap = menuItem.addColoredGap();
+         galleryGap.setColor(0xff181818);
+         menuItem.addSubItem(gallery_menu_openin, R.drawable.msg_openin, getString(R.string.OpenInExternalApp)).setColors(0xfffafafa, 0xfffafafa);
+@@ -10592,6 +10597,8 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
+             if (firstFrameView != null) {
+                 firstFrameView.clear();
+             }
++            trackMenu.clear();
++            videoPlayer.cuesListener = cues -> trackMenu.showCues(containerView, cues);
+             videoPlayer.setDelegate(new VideoPlayer.VideoPlayerDelegate() {
+ 
+                 private boolean firstState = true;
+@@ -11000,6 +11007,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
+     }
+ 
+     private void releasePlayer(boolean onClose) {
++        trackMenu.clear();
+         playerCaptionsQualityUri = null;
+         AndroidUtilities.cancelRunOnUIThread(retryPlayerCaptionsVideo);
+         if (playerCaptions != null) {
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/MessageObject.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/MessageObject.java
+@@ -10445,15 +10445,15 @@
+         if (SharedConfig.streamAllVideo) {
+             return true;
+         }
++        if (SharedConfig.streamMkv && "video/x-matroska".equals(document.mime_type)) {
++            return true;
++        }
+         for (int a = 0; a < document.attributes.size(); a++) {
+             TLRPC.DocumentAttribute attribute = document.attributes.get(a);
+             if (attribute instanceof TLRPC.TL_documentAttributeVideo) {
+                 return attribute.supports_streaming;
+             }
+         }
+-        if (SharedConfig.streamMkv && "video/x-matroska".equals(document.mime_type)) {
+-            return true;
+-        }
+         return false;
+     }
+ 
