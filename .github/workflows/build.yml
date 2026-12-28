@@ -1,0 +1,43 @@
+name: Compilar APK
+on:
+  workflow_dispatch:
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: meu
+      - name: Liberar espaço
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
+      - name: Baixar o Telegram oficial
+        run: git clone --recursive --shallow-submodules --depth=1 https://github.com/DrKLO/Telegram.git tg
+      - name: Aplicar a modificação
+        working-directory: tg
+        run: git apply --recount ../meu/telegram-mkv.patch
+      - name: Configurar api_id e api_hash
+        working-directory: tg
+        env:
+          API_ID: ${{ secrets.TG_API_ID }}
+          API_HASH: ${{ secrets.TG_API_HASH }}
+        run: |
+          test -n "$API_ID" && test -n "$API_HASH"
+          F=TMessagesProj/src/main/java/org/telegram/messenger/BuildVars.java
+          sed -i "s/APP_ID = [0-9]*;/APP_ID = $API_ID;/; s/ APP_HASH = \"[^\"]*\";/ APP_HASH = \"$API_HASH\";/" $F
+          # só celulares de 64 bits, para compilar mais rápido
+          sed -i 's/abiFilters .*/abiFilters "arm64-v8a"/' TMessagesProj*/build.gradle
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Instalar ferramentas Android
+        run: yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018" "cmake;3.22.1" > /dev/null
+      - name: Compilar
+        working-directory: tg
+        run: ./gradlew :TMessagesProj_AppStandalone:assembleAfatStandalone -Dorg.gradle.jvmargs=-Xmx6g --stacktrace
+      - uses: actions/upload-artifact@v4
+        with:
+          name: telegram-mkv-apk
+          path: tg/TMessagesProj_AppStandalone/build/outputs/apk/**/*.apk
