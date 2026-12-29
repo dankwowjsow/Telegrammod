@@ -1,3 +1,16 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/FileLoader.java b/TMessagesProj/src/main/java/org/telegram/messenger/FileLoader.java
+index ad8d00a..21e4d9c 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/FileLoader.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/FileLoader.java
+@@ -1775,7 +1775,7 @@ public class FileLoader extends BaseController {
+     }
+ 
+     public static boolean isVideoMimeType(String mime) {
+-        return "video/mp4".equals(mime) || SharedConfig.streamMkv && "video/x-matroska".equals(mime);
++        return "video/mp4".equals(mime) || SharedConfig.streamMkv && MessageObject.isExtraVideoMime(mime);
+     }
+ 
+     public static boolean copyFile(InputStream sourceFile, File destFile) throws IOException {
 diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/FileStreamLoadOperation.java b/TMessagesProj/src/main/java/org/telegram/messenger/FileStreamLoadOperation.java
 index 86f07f3..9b81278 100644
 --- a/TMessagesProj/src/main/java/org/telegram/messenger/FileStreamLoadOperation.java
@@ -37,14 +50,14 @@ index 86f07f3..9b81278 100644
                  }
              } catch (InterruptedException e) {
 diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/MessageObject.java b/TMessagesProj/src/main/java/org/telegram/messenger/MessageObject.java
-index 7c46423..4eddac7 100644
+index 7c46423..e9ba7de 100644
 --- a/TMessagesProj/src/main/java/org/telegram/messenger/MessageObject.java
 +++ b/TMessagesProj/src/main/java/org/telegram/messenger/MessageObject.java
 @@ -10445,15 +10445,15 @@ public class MessageObject {
          if (SharedConfig.streamAllVideo) {
              return true;
          }
-+        if (SharedConfig.streamMkv && "video/x-matroska".equals(document.mime_type)) {
++        if (SharedConfig.streamMkv && isExtraVideoMime(document.mime_type)) {
 +            return true;
 +        }
          for (int a = 0; a < document.attributes.size(); a++) {
@@ -59,6 +72,37 @@ index 7c46423..4eddac7 100644
          return false;
      }
  
+@@ -10790,12 +10790,29 @@ public class MessageObject {
+         if (isAnimated && (width > 1280 || height > 1280)) {
+             isAnimated = false;
+         }
+-        if (SharedConfig.streamMkv && !isVideo && "video/x-matroska".equals(document.mime_type)) {
++        if (SharedConfig.streamMkv && !isVideo && isExtraVideoMime(document.mime_type)) {
+             isVideo = true;
+         }
+         return isVideo && !isAnimated;
+     }
+ 
++    public static boolean isExtraVideoMime(String mime) {
++        if (mime == null) return false;
++        switch (mime) {
++            case "video/x-matroska":
++            case "video/x-msvideo":
++            case "video/avi":
++            case "video/msvideo":
++            case "video/vnd.avi":
++            case "video/quicktime":
++            case "video/mp2t":
++            case "video/x-flv":
++                return true;
++            default:
++                return false;
++        }
++    }
++
+     public static boolean isV(String ext) {
+         if (ext == null) return true;
+         switch (ext.toLowerCase().hashCode()) {
 diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/SharedConfig.java b/TMessagesProj/src/main/java/org/telegram/messenger/SharedConfig.java
 index f0c98d1..a3664a0 100644
 --- a/TMessagesProj/src/main/java/org/telegram/messenger/SharedConfig.java
@@ -83,10 +127,10 @@ index f0c98d1..a3664a0 100644
              overrideDevicePerformanceClass = preferences.getInt("overrideDevicePerformanceClass", -1);
 diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Components/TrackMenu.java b/TMessagesProj/src/main/java/org/telegram/ui/Components/TrackMenu.java
 new file mode 100644
-index 0000000..b0f016a
+index 0000000..ab0cb8f
 --- /dev/null
 +++ b/TMessagesProj/src/main/java/org/telegram/ui/Components/TrackMenu.java
-@@ -0,0 +1,103 @@
+@@ -0,0 +1,109 @@
 +package org.telegram.ui.Components;
 +
 +import android.content.Context;
@@ -111,6 +155,7 @@ index 0000000..b0f016a
 +/** Audio and subtitle choice for the video viewer. Text subtitles only (not PGS images). */
 +public class TrackMenu {
 +    private TextView subtitles;
++    public static volatile boolean seekTest;
 +
 +    public void showCues(ViewGroup parent, CueGroup group) {
 +        StringBuilder text = new StringBuilder();
@@ -167,6 +212,11 @@ index 0000000..b0f016a
 +                clear();
 +            });
 +        }
++        names.add(seekTest ? "✓ Avançar no streaming (teste)" : "Avançar no streaming (teste)");
++        actions.add(() -> {
++            seekTest = !seekTest;
++            android.widget.Toast.makeText(context, "Feche o vídeo e abra de novo", android.widget.Toast.LENGTH_LONG).show();
++        });
 +        // Diagnostics for streaming problems (tapping these lines does nothing).
 +        ArrayList<String> info = new ArrayList<>();
 +        info.add("[diag] " + org.telegram.messenger.FileStreamLoadOperation.lastStatus);
@@ -191,7 +241,7 @@ index 0000000..b0f016a
 +    }
 +}
 diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Components/VideoPlayer.java b/TMessagesProj/src/main/java/org/telegram/ui/Components/VideoPlayer.java
-index ebee685..10fade4 100644
+index ebee685..bb2eb4b 100644
 --- a/TMessagesProj/src/main/java/org/telegram/ui/Components/VideoPlayer.java
 +++ b/TMessagesProj/src/main/java/org/telegram/ui/Components/VideoPlayer.java
 @@ -163,6 +163,12 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
@@ -212,7 +262,7 @@ index ebee685..10fade4 100644
                  return hlsMediaSourceFactory.createMediaSource(mediaItem);
              default:
 +                // MKV keeps its seek index at the end: don't go there before playing (no seeking while streaming).
-+                if ("tg".equals(uri.getScheme()) && String.valueOf(uri.getQueryParameter("mime")).contains("matroska")) {
++                if (!org.telegram.ui.Components.TrackMenu.seekTest && "tg".equals(uri.getScheme()) && String.valueOf(uri.getQueryParameter("mime")).contains("matroska")) {
 +                    return new ProgressiveMediaSource.Factory(mediaDataSourceFactory,
 +                            new androidx.media3.extractor.DefaultExtractorsFactory().setMatroskaExtractorFlags(
 +                                    androidx.media3.extractor.mkv.MatroskaExtractor.FLAG_DISABLE_SEEK_FOR_CUES))
