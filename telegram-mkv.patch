@@ -11,44 +11,6 @@ index ad8d00a..21e4d9c 100644
      }
  
      public static boolean copyFile(InputStream sourceFile, File destFile) throws IOException {
-diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/FileStreamLoadOperation.java b/TMessagesProj/src/main/java/org/telegram/messenger/FileStreamLoadOperation.java
-index 86f07f3..9b81278 100644
---- a/TMessagesProj/src/main/java/org/telegram/messenger/FileStreamLoadOperation.java
-+++ b/TMessagesProj/src/main/java/org/telegram/messenger/FileStreamLoadOperation.java
-@@ -43,6 +43,8 @@ public class FileStreamLoadOperation implements DataSource, FileLoadOperationStr
-     public static final ConcurrentHashMap<Long, FileStreamLoadOperation> allStreams = new ConcurrentHashMap<>();
- 
-     private FileLoadOperation loadOperation;
-+    public static volatile String lastStatus = "nenhum streaming aberto";
-+    public static volatile long totalRead;
- 
-     private Uri uri;
-     private long bytesRemaining;
-@@ -106,6 +108,7 @@ public class FileStreamLoadOperation implements DataSource, FileLoadOperationStr
-         }
-         allStreams.put(document.id, this);
-         currentOffset = dataSpec.position;
-+        lastStatus = "abriu em " + (currentOffset >> 20) + " MB de " + (document.size >> 20) + " MB";
-         requestedLength = dataSpec.length;
-         loadOperation = FileLoader.getInstance(currentAccount).loadStreamFile(this, document, null, parentObject, currentOffset, false, getCurrentPriority());
-         bytesTransferred = 0;
-@@ -163,6 +166,7 @@ public class FileStreamLoadOperation implements DataSource, FileLoadOperationStr
-                 while ((availableLength == 0 && opened) || file == null) {
-                     availableLength = (int) loadOperation.getDownloadedLengthFromOffset(currentOffset, readLength)[0];
-                     if (availableLength == 0) {
-+                        lastStatus = "esperando o byte em " + (currentOffset >> 20) + " MB";
-                         countDownLatch = new CountDownLatch(1);
-                         FileLoadOperation loadOperation = FileLoader.getInstance(currentAccount).loadStreamFile(this, document, null, parentObject, currentOffset, false, getCurrentPriority());
-                         if (this.loadOperation != loadOperation) {
-@@ -227,6 +231,8 @@ public class FileStreamLoadOperation implements DataSource, FileLoadOperationStr
-                     currentOffset += bytesRead;
-                     bytesRemaining -= bytesRead;
-                     bytesTransferred += bytesRead;
-+                    totalRead += bytesRead;
-+                    lastStatus = "lendo em " + (currentOffset >> 20) + " MB";
-                     bytesTransferred(bytesRead);
-                 }
-             } catch (InterruptedException e) {
 diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/MessageObject.java b/TMessagesProj/src/main/java/org/telegram/messenger/MessageObject.java
 index 7c46423..e9ba7de 100644
 --- a/TMessagesProj/src/main/java/org/telegram/messenger/MessageObject.java
@@ -125,12 +87,210 @@ index f0c98d1..a3664a0 100644
              suggestStickers = preferences.getInt("suggestStickers", 0);
              suggestAnimatedEmoji = preferences.getBoolean("suggestAnimatedEmoji", true);
              overrideDevicePerformanceClass = preferences.getInt("overrideDevicePerformanceClass", -1);
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Components/EstimatedMkvSeek.java b/TMessagesProj/src/main/java/org/telegram/ui/Components/EstimatedMkvSeek.java
+new file mode 100644
+index 0000000..3781cbd
+--- /dev/null
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Components/EstimatedMkvSeek.java
+@@ -0,0 +1,192 @@
++package org.telegram.ui.Components;
++
++import androidx.media3.extractor.DefaultExtractorsFactory;
++import androidx.media3.extractor.Extractor;
++import androidx.media3.extractor.ExtractorInput;
++import androidx.media3.extractor.ExtractorOutput;
++import androidx.media3.extractor.ExtractorsFactory;
++import androidx.media3.extractor.PositionHolder;
++import androidx.media3.extractor.SeekMap;
++import androidx.media3.extractor.SeekPoint;
++import androidx.media3.extractor.TrackOutput;
++import androidx.media3.extractor.mkv.MatroskaExtractor;
++
++import java.io.IOException;
++
++/**
++ * Seeking in Matroska without reading the Cues: guess the position from the time, then resume at the next Cluster.
++ * Simplified from the idea in TMPlayer's CuelessMatroskaSeek (github.com/dracu-lah/TMPlayer, GPL-3.0-or-later).
++ */
++public class EstimatedMkvSeek implements ExtractorsFactory {
++
++    private static final long LEAD_US = 8_000_000L;
++
++    @Override
++    public Extractor[] createExtractors() {
++        Extractor[] all = new DefaultExtractorsFactory()
++                .setMatroskaExtractorFlags(MatroskaExtractor.FLAG_DISABLE_SEEK_FOR_CUES)
++                .createExtractors();
++        for (int i = 0; i < all.length; i++) {
++            if (all[i] instanceof MatroskaExtractor) all[i] = new Wrapped(all[i]);
++        }
++        return all;
++    }
++
++    private static class Wrapped implements Extractor {
++        private final Extractor inner;
++        private final byte[] buffer = new byte[64 * 1024];
++        private ExtractorInput reading;
++        private long length = -1, firstCluster = -1, durationUs, timecodeScale = 1_000_000L;
++        private long targetUs, position;
++        private int retries;
++        private boolean searching, headRead;
++
++        Wrapped(Extractor inner) {
++            this.inner = inner;
++        }
++
++        @Override
++        public boolean sniff(ExtractorInput input) throws IOException {
++            return inner.sniff(input);
++        }
++
++        @Override
++        public void release() {
++            inner.release();
++        }
++
++        @Override
++        public void seek(long position, long timeUs) {
++            inner.seek(position, timeUs);
++            searching = firstCluster >= 0 && timeUs > 0;
++            targetUs = timeUs;
++            this.position = position;
++            retries = 0;
++        }
++
++        @Override
++        public int read(ExtractorInput input, PositionHolder seekPosition) throws IOException {
++            if (!headRead) {
++                headRead = true;
++                if (input.getPosition() == 0) readTimecodeScale(input);
++            }
++            if (searching) return search(input, seekPosition);
++            reading = input;
++            return inner.read(input, seekPosition);
++        }
++
++        private int peek(ExtractorInput input) throws IOException {
++            input.resetPeekPosition();
++            int n = 0;
++            while (n < buffer.length) {
++                int got = input.peek(buffer, n, buffer.length - n);
++                if (got == -1) break;
++                n += got;
++            }
++            input.resetPeekPosition();
++            return n;
++        }
++
++        private void readTimecodeScale(ExtractorInput input) throws IOException {
++            int n = peek(input);
++            for (int i = 0; i + 4 < n; i++) {
++                if (buffer[i] != 0x2A || buffer[i + 1] != (byte) 0xD7 || buffer[i + 2] != (byte) 0xB1) continue;
++                int size = buffer[i + 3] & 0x7F;
++                if ((buffer[i + 3] & 0x80) == 0 || size < 1 || size > 8 || i + 4 + size > n) continue;
++                timecodeScale = number(i + 4, size);
++                return;
++            }
++        }
++
++        private long number(int at, int size) {
++            long value = 0;
++            for (int k = 0; k < size; k++) value = (value << 8) | (buffer[at + k] & 0xFF);
++            return value;
++        }
++
++        /** Time of the Cluster starting at buffer[i], or -1 if this is not a Cluster. */
++        private long clusterTimeUs(int i, int n) {
++            if (buffer[i] != 0x1F || buffer[i + 1] != 0x43 || buffer[i + 2] != (byte) 0xB6 || buffer[i + 3] != 0x75) return -1;
++            int first = buffer[i + 4] & 0xFF;
++            if (first == 0) return -1;
++            int p = i + 4 + Integer.numberOfLeadingZeros(first) - 23;
++            if (p + 6 <= n && buffer[p] == (byte) 0xBF && buffer[p + 1] == (byte) 0x84) p += 6; // CRC-32
++            if (p + 2 > n || buffer[p] != (byte) 0xE7) return -1;
++            int size = buffer[p + 1] & 0x7F;
++            if ((buffer[p + 1] & 0x80) == 0 || size < 1 || size > 8 || p + 2 + size > n) return -1;
++            return number(p + 2, size) * timecodeScale / 1000;
++        }
++
++        private long guess(long timeUs) {
++            double fraction = Math.max(0, timeUs - LEAD_US) / (double) durationUs;
++            return firstCluster + (long) ((length - firstCluster) * Math.min(fraction, 0.999));
++        }
++
++        private int search(ExtractorInput input, PositionHolder seekPosition) throws IOException {
++            int n = peek(input);
++            for (int i = 0; i + 32 < n; i++) {
++                long timeUs = clusterTimeUs(i, n);
++                if (timeUs < 0) continue;
++                long at = input.getPosition() + i;
++                // Landed after the wanted moment (bitrate varies): go further back and try again.
++                if (timeUs > targetUs && retries < 6 && position > firstCluster) {
++                    retries++;
++                    long back = (long) ((length - firstCluster) * ((timeUs - targetUs + LEAD_US * retries) / (double) durationUs));
++                    position = Math.max(firstCluster, at - back);
++                    seekPosition.position = position;
++                    return RESULT_SEEK;
++                }
++                input.skipFully(i);
++                searching = false;
++                return RESULT_CONTINUE;
++            }
++            if (n < buffer.length) return RESULT_END_OF_INPUT;
++            input.skipFully(n - 32);
++            return RESULT_CONTINUE;
++        }
++
++        @Override
++        public void init(ExtractorOutput output) {
++            inner.init(new ExtractorOutput() {
++                @Override
++                public TrackOutput track(int id, int type) {
++                    return output.track(id, type);
++                }
++
++                @Override
++                public void endTracks() {
++                    output.endTracks();
++                }
++
++                @Override
++                public void seekMap(SeekMap map) {
++                    output.seekMap(estimate(map));
++                }
++            });
++        }
++
++        private SeekMap estimate(SeekMap map) {
++            if (map.isSeekable() || reading == null || reading.getLength() <= 0 || map.getDurationUs() <= 0) return map;
++            length = reading.getLength();
++            durationUs = map.getDurationUs();
++            // Sent when the first Cluster is met, just after its ID and size.
++            firstCluster = Math.max(0, reading.getPosition() - 12);
++            return new SeekMap() {
++                @Override
++                public boolean isSeekable() {
++                    return true;
++                }
++
++                @Override
++                public long getDurationUs() {
++                    return durationUs;
++                }
++
++                @Override
++                public SeekPoints getSeekPoints(long timeUs) {
++                    return new SeekPoints(new SeekPoint(timeUs, timeUs <= 0 ? firstCluster : guess(timeUs)));
++                }
++            };
++        }
++    }
++}
 diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Components/TrackMenu.java b/TMessagesProj/src/main/java/org/telegram/ui/Components/TrackMenu.java
 new file mode 100644
-index 0000000..ab0cb8f
+index 0000000..6eeaf9d
 --- /dev/null
 +++ b/TMessagesProj/src/main/java/org/telegram/ui/Components/TrackMenu.java
-@@ -0,0 +1,109 @@
+@@ -0,0 +1,86 @@
 +package org.telegram.ui.Components;
 +
 +import android.content.Context;
@@ -155,7 +315,6 @@ index 0000000..ab0cb8f
 +/** Audio and subtitle choice for the video viewer. Text subtitles only (not PGS images). */
 +public class TrackMenu {
 +    private TextView subtitles;
-+    public static volatile boolean seekTest;
 +
 +    public void showCues(ViewGroup parent, CueGroup group) {
 +        StringBuilder text = new StringBuilder();
@@ -212,28 +371,6 @@ index 0000000..ab0cb8f
 +                clear();
 +            });
 +        }
-+        names.add(seekTest ? "✓ Avançar no streaming (teste)" : "Avançar no streaming (teste)");
-+        actions.add(() -> {
-+            seekTest = !seekTest;
-+            android.widget.Toast.makeText(context, "Feche o vídeo e abra de novo", android.widget.Toast.LENGTH_LONG).show();
-+        });
-+        // Diagnostics for streaming problems (tapping these lines does nothing).
-+        ArrayList<String> info = new ArrayList<>();
-+        info.add("[diag] " + org.telegram.messenger.FileStreamLoadOperation.lastStatus);
-+        info.add("[diag] total lido: " + (org.telegram.messenger.FileStreamLoadOperation.totalRead >> 10) + " KB");
-+        if (video == null || video.player == null) {
-+            info.add("[diag] player não criado");
-+        } else {
-+            info.add("[diag] estado do player: " + video.player.getPlaybackState());
-+            if (video.player.getPlayerError() != null) {
-+                Throwable cause = video.player.getPlayerError().getCause();
-+                info.add("[diag] erro: " + video.player.getPlayerError().getErrorCodeName() + " " + (cause == null ? "" : cause.getClass().getSimpleName()));
-+            }
-+        }
-+        for (String line : info) {
-+            names.add(line);
-+            actions.add(() -> {});
-+        }
 +        AlertDialog.Builder builder = new AlertDialog.Builder(context);
 +        builder.setTitle("Áudio e legendas");
 +        builder.setItems(names.toArray(new CharSequence[0]), (d, which) -> actions.get(which).run());
@@ -241,7 +378,7 @@ index 0000000..ab0cb8f
 +    }
 +}
 diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Components/VideoPlayer.java b/TMessagesProj/src/main/java/org/telegram/ui/Components/VideoPlayer.java
-index ebee685..bb2eb4b 100644
+index ebee685..ec4c0dd 100644
 --- a/TMessagesProj/src/main/java/org/telegram/ui/Components/VideoPlayer.java
 +++ b/TMessagesProj/src/main/java/org/telegram/ui/Components/VideoPlayer.java
 @@ -163,6 +163,12 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
@@ -257,15 +394,13 @@ index ebee685..bb2eb4b 100644
      private ExoPlayer audioPlayer;
      private DefaultBandwidthMeter bandwidthMeter;
      private MappingTrackSelector trackSelector;
-@@ -384,6 +390,13 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
+@@ -384,6 +390,11 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
                  }
                  return hlsMediaSourceFactory.createMediaSource(mediaItem);
              default:
-+                // MKV keeps its seek index at the end: don't go there before playing (no seeking while streaming).
-+                if (!org.telegram.ui.Components.TrackMenu.seekTest && "tg".equals(uri.getScheme()) && String.valueOf(uri.getQueryParameter("mime")).contains("matroska")) {
-+                    return new ProgressiveMediaSource.Factory(mediaDataSourceFactory,
-+                            new androidx.media3.extractor.DefaultExtractorsFactory().setMatroskaExtractorFlags(
-+                                    androidx.media3.extractor.mkv.MatroskaExtractor.FLAG_DISABLE_SEEK_FOR_CUES))
++                // MKV keeps its seek index at the end: don't go there, estimate the position instead.
++                if ("tg".equals(uri.getScheme()) && String.valueOf(uri.getQueryParameter("mime")).contains("matroska")) {
++                    return new ProgressiveMediaSource.Factory(mediaDataSourceFactory, new EstimatedMkvSeek())
 +                            .createMediaSource(mediaItem);
 +                }
                  if (progressiveMediaSourceFactory == null) {
