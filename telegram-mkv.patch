@@ -312,10 +312,10 @@ index 0000000..3781cbd
 +}
 diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Components/TrackMenu.java b/TMessagesProj/src/main/java/org/telegram/ui/Components/TrackMenu.java
 new file mode 100644
-index 0000000..8130d30
+index 0000000..43f0f20
 --- /dev/null
 +++ b/TMessagesProj/src/main/java/org/telegram/ui/Components/TrackMenu.java
-@@ -0,0 +1,85 @@
+@@ -0,0 +1,98 @@
 +package org.telegram.ui.Components;
 +
 +import android.content.Context;
@@ -356,6 +356,19 @@ index 0000000..8130d30
 +            subtitles.setGravity(Gravity.CENTER);
 +            subtitles.setShadowLayer(6, 0, 0, Color.BLACK);
 +            parent.addView(subtitles, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.BOTTOM, 16, 0, 16, 96));
++        }
++        // Sideways: bigger text, close to the bottom edge. Upright: below the picture, as before.
++        boolean landscape = parent.getWidth() > parent.getHeight();
++        if (landscape) {
++            subtitles.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, parent.getHeight() * 0.07f);
++        } else {
++            subtitles.setTextSize(18);
++        }
++        ViewGroup.MarginLayoutParams params = (ViewGroup.MarginLayoutParams) subtitles.getLayoutParams();
++        int bottom = landscape ? Math.round(parent.getHeight() * 0.05f) : Math.round(96 * parent.getResources().getDisplayMetrics().density);
++        if (params.bottomMargin != bottom) {
++            params.bottomMargin = bottom;
++            subtitles.setLayoutParams(params);
 +        }
 +        subtitles.setText(text);
 +        subtitles.setVisibility(text.length() == 0 ? View.GONE : View.VISIBLE);
