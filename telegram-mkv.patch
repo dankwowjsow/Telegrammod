@@ -1,3 +1,41 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/FileStreamLoadOperation.java b/TMessagesProj/src/main/java/org/telegram/messenger/FileStreamLoadOperation.java
+index 86f07f3..9b81278 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/FileStreamLoadOperation.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/FileStreamLoadOperation.java
+@@ -43,6 +43,8 @@ public class FileStreamLoadOperation implements DataSource, FileLoadOperationStr
+     public static final ConcurrentHashMap<Long, FileStreamLoadOperation> allStreams = new ConcurrentHashMap<>();
+ 
+     private FileLoadOperation loadOperation;
++    public static volatile String lastStatus = "nenhum streaming aberto";
++    public static volatile long totalRead;
+ 
+     private Uri uri;
+     private long bytesRemaining;
+@@ -106,6 +108,7 @@ public class FileStreamLoadOperation implements DataSource, FileLoadOperationStr
+         }
+         allStreams.put(document.id, this);
+         currentOffset = dataSpec.position;
++        lastStatus = "abriu em " + (currentOffset >> 20) + " MB de " + (document.size >> 20) + " MB";
+         requestedLength = dataSpec.length;
+         loadOperation = FileLoader.getInstance(currentAccount).loadStreamFile(this, document, null, parentObject, currentOffset, false, getCurrentPriority());
+         bytesTransferred = 0;
+@@ -163,6 +166,7 @@ public class FileStreamLoadOperation implements DataSource, FileLoadOperationStr
+                 while ((availableLength == 0 && opened) || file == null) {
+                     availableLength = (int) loadOperation.getDownloadedLengthFromOffset(currentOffset, readLength)[0];
+                     if (availableLength == 0) {
++                        lastStatus = "esperando o byte em " + (currentOffset >> 20) + " MB";
+                         countDownLatch = new CountDownLatch(1);
+                         FileLoadOperation loadOperation = FileLoader.getInstance(currentAccount).loadStreamFile(this, document, null, parentObject, currentOffset, false, getCurrentPriority());
+                         if (this.loadOperation != loadOperation) {
+@@ -227,6 +231,8 @@ public class FileStreamLoadOperation implements DataSource, FileLoadOperationStr
+                     currentOffset += bytesRead;
+                     bytesRemaining -= bytesRead;
+                     bytesTransferred += bytesRead;
++                    totalRead += bytesRead;
++                    lastStatus = "lendo em " + (currentOffset >> 20) + " MB";
+                     bytesTransferred(bytesRead);
+                 }
+             } catch (InterruptedException e) {
 diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/MessageObject.java b/TMessagesProj/src/main/java/org/telegram/messenger/MessageObject.java
 index 7c46423..4eddac7 100644
 --- a/TMessagesProj/src/main/java/org/telegram/messenger/MessageObject.java
@@ -45,10 +83,10 @@ index f0c98d1..a3664a0 100644
              overrideDevicePerformanceClass = preferences.getInt("overrideDevicePerformanceClass", -1);
 diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Components/TrackMenu.java b/TMessagesProj/src/main/java/org/telegram/ui/Components/TrackMenu.java
 new file mode 100644
-index 0000000..6eeaf9d
+index 0000000..b0f016a
 --- /dev/null
 +++ b/TMessagesProj/src/main/java/org/telegram/ui/Components/TrackMenu.java
-@@ -0,0 +1,86 @@
+@@ -0,0 +1,103 @@
 +package org.telegram.ui.Components;
 +
 +import android.content.Context;
@@ -129,6 +167,23 @@ index 0000000..6eeaf9d
 +                clear();
 +            });
 +        }
++        // Diagnostics for streaming problems (tapping these lines does nothing).
++        ArrayList<String> info = new ArrayList<>();
++        info.add("[diag] " + org.telegram.messenger.FileStreamLoadOperation.lastStatus);
++        info.add("[diag] total lido: " + (org.telegram.messenger.FileStreamLoadOperation.totalRead >> 10) + " KB");
++        if (video == null || video.player == null) {
++            info.add("[diag] player não criado");
++        } else {
++            info.add("[diag] estado do player: " + video.player.getPlaybackState());
++            if (video.player.getPlayerError() != null) {
++                Throwable cause = video.player.getPlayerError().getCause();
++                info.add("[diag] erro: " + video.player.getPlayerError().getErrorCodeName() + " " + (cause == null ? "" : cause.getClass().getSimpleName()));
++            }
++        }
++        for (String line : info) {
++            names.add(line);
++            actions.add(() -> {});
++        }
 +        AlertDialog.Builder builder = new AlertDialog.Builder(context);
 +        builder.setTitle("Áudio e legendas");
 +        builder.setItems(names.toArray(new CharSequence[0]), (d, which) -> actions.get(which).run());
@@ -136,7 +191,7 @@ index 0000000..6eeaf9d
 +    }
 +}
 diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Components/VideoPlayer.java b/TMessagesProj/src/main/java/org/telegram/ui/Components/VideoPlayer.java
-index ebee685..3921b7e 100644
+index ebee685..10fade4 100644
 --- a/TMessagesProj/src/main/java/org/telegram/ui/Components/VideoPlayer.java
 +++ b/TMessagesProj/src/main/java/org/telegram/ui/Components/VideoPlayer.java
 @@ -163,6 +163,12 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
@@ -152,6 +207,20 @@ index ebee685..3921b7e 100644
      private ExoPlayer audioPlayer;
      private DefaultBandwidthMeter bandwidthMeter;
      private MappingTrackSelector trackSelector;
+@@ -384,6 +390,13 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
+                 }
+                 return hlsMediaSourceFactory.createMediaSource(mediaItem);
+             default:
++                // MKV keeps its seek index at the end: don't go there before playing (no seeking while streaming).
++                if ("tg".equals(uri.getScheme()) && String.valueOf(uri.getQueryParameter("mime")).contains("matroska")) {
++                    return new ProgressiveMediaSource.Factory(mediaDataSourceFactory,
++                            new androidx.media3.extractor.DefaultExtractorsFactory().setMatroskaExtractorFlags(
++                                    androidx.media3.extractor.mkv.MatroskaExtractor.FLAG_DISABLE_SEEK_FOR_CUES))
++                            .createMediaSource(mediaItem);
++                }
+                 if (progressiveMediaSourceFactory == null) {
+                     progressiveMediaSourceFactory = new ProgressiveMediaSource.Factory(mediaDataSourceFactory);
+                 }
 diff --git a/TMessagesProj/src/main/java/org/telegram/ui/PhotoViewer.java b/TMessagesProj/src/main/java/org/telegram/ui/PhotoViewer.java
 index cf5884d..c08e434 100644
 --- a/TMessagesProj/src/main/java/org/telegram/ui/PhotoViewer.java
