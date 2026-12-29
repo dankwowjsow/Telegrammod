@@ -1,3 +1,26 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/MessageObject.java b/TMessagesProj/src/main/java/org/telegram/messenger/MessageObject.java
+index 7c46423..4eddac7 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/MessageObject.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/MessageObject.java
+@@ -10445,15 +10445,15 @@ public class MessageObject {
+         if (SharedConfig.streamAllVideo) {
+             return true;
+         }
++        if (SharedConfig.streamMkv && "video/x-matroska".equals(document.mime_type)) {
++            return true;
++        }
+         for (int a = 0; a < document.attributes.size(); a++) {
+             TLRPC.DocumentAttribute attribute = document.attributes.get(a);
+             if (attribute instanceof TLRPC.TL_documentAttributeVideo) {
+                 return attribute.supports_streaming;
+             }
+         }
+-        if (SharedConfig.streamMkv && "video/x-matroska".equals(document.mime_type)) {
+-            return true;
+-        }
+         return false;
+     }
+ 
 diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/SharedConfig.java b/TMessagesProj/src/main/java/org/telegram/messenger/SharedConfig.java
 index f0c98d1..a3664a0 100644
 --- a/TMessagesProj/src/main/java/org/telegram/messenger/SharedConfig.java
@@ -130,7 +153,7 @@ index ebee685..3921b7e 100644
      private DefaultBandwidthMeter bandwidthMeter;
      private MappingTrackSelector trackSelector;
 diff --git a/TMessagesProj/src/main/java/org/telegram/ui/PhotoViewer.java b/TMessagesProj/src/main/java/org/telegram/ui/PhotoViewer.java
-index cf5884d..2280155 100644
+index cf5884d..c08e434 100644
 --- a/TMessagesProj/src/main/java/org/telegram/ui/PhotoViewer.java
 +++ b/TMessagesProj/src/main/java/org/telegram/ui/PhotoViewer.java
 @@ -2152,6 +2152,8 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
@@ -176,24 +199,15 @@ index cf5884d..2280155 100644
          playerCaptionsQualityUri = null;
          AndroidUtilities.cancelRunOnUIThread(retryPlayerCaptionsVideo);
          if (playerCaptions != null) {
---- a/TMessagesProj/src/main/java/org/telegram/messenger/MessageObject.java
-+++ b/TMessagesProj/src/main/java/org/telegram/messenger/MessageObject.java
-@@ -10445,15 +10445,15 @@
-         if (SharedConfig.streamAllVideo) {
-             return true;
-         }
-+        if (SharedConfig.streamMkv && "video/x-matroska".equals(document.mime_type)) {
-+            return true;
-+        }
-         for (int a = 0; a < document.attributes.size(); a++) {
-             TLRPC.DocumentAttribute attribute = document.attributes.get(a);
-             if (attribute instanceof TLRPC.TL_documentAttributeVideo) {
-                 return attribute.supports_streaming;
-             }
-         }
--        if (SharedConfig.streamMkv && "video/x-matroska".equals(document.mime_type)) {
--            return true;
--        }
-         return false;
-     }
+@@ -20764,6 +20772,11 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
  
+                         videoUrises = new ArrayList<>();
+                         videoUrises.addAll(VideoPlayer.getQualities(currentAccount, original, alt_documents, reference, false));
++                        // MKV sent as a file has no width/height, so it is left out of the list: stream the document itself.
++                        if (videoUrises.isEmpty()) {
++                            videoUrises = null;
++                            uri = FileStreamLoadOperation.prepareUri(currentAccount, original, currentMessageObject);
++                        }
+                         isStreaming = true;
+                         checkProgress(0, false, false);
+                     }
