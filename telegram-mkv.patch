@@ -1,3 +1,28 @@
+diff --git a/TMessagesProj/build.gradle b/TMessagesProj/build.gradle
+index 1bbc8b8..97884ca 100644
+--- a/TMessagesProj/build.gradle
++++ b/TMessagesProj/build.gradle
+@@ -115,6 +115,8 @@ dependencies {
+     api "androidx.media3:media3-exoplayer-dash:$media3Version"
+     api "androidx.media3:media3-exoplayer-hls:$media3Version"
+     api "androidx.media3:media3-decoder-ffmpeg:$media3Version"
++    // AC-3, E-AC-3, DTS and TrueHD audio, which Telegram's FFmpeg is built without
++    api "io.github.anilbeesetti:nextlib-media3ext:1.11.1-0.16.0"
+     api "androidx.media3:media3-session:$media3Version"
+     api project(':TMessagesProj_Modules:jlatexmath')
+     api project(':TMessagesProj_Modules:webrtc')
+diff --git a/TMessagesProj/proguard-rules.pro b/TMessagesProj/proguard-rules.pro
+index b296445..b6f3dbe 100644
+--- a/TMessagesProj/proguard-rules.pro
++++ b/TMessagesProj/proguard-rules.pro
+@@ -96,4 +96,5 @@
+ 
+ # Use -keep to explicitly keep any other classes shrinking would remove
+ #-dontoptimize
+-#-dontobfuscate
+\ No newline at end of file
++#-dontobfuscate
++-keep class io.github.anilbeesetti.nextlib.** { *; }
 diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/FileLoader.java b/TMessagesProj/src/main/java/org/telegram/messenger/FileLoader.java
 index ad8d00a..21e4d9c 100644
 --- a/TMessagesProj/src/main/java/org/telegram/messenger/FileLoader.java
@@ -287,10 +312,10 @@ index 0000000..3781cbd
 +}
 diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Components/TrackMenu.java b/TMessagesProj/src/main/java/org/telegram/ui/Components/TrackMenu.java
 new file mode 100644
-index 0000000..6eeaf9d
+index 0000000..8130d30
 --- /dev/null
 +++ b/TMessagesProj/src/main/java/org/telegram/ui/Components/TrackMenu.java
-@@ -0,0 +1,86 @@
+@@ -0,0 +1,85 @@
 +package org.telegram.ui.Components;
 +
 +import android.content.Context;
@@ -348,11 +373,10 @@ index 0000000..6eeaf9d
 +                int type = group.getType();
 +                if (type != C.TRACK_TYPE_AUDIO && type != C.TRACK_TYPE_TEXT) continue;
 +                for (int i = 0; i < group.length; i++) {
-+                    if (!group.isTrackSupported(i)) continue;
 +                    Format f = group.getTrackFormat(i);
 +                    String name = f.label != null ? f.label
 +                            : f.language != null ? new Locale(f.language).getDisplayLanguage() : "Faixa " + (names.size() + 1);
-+                    names.add((group.isTrackSelected(i) ? "✓ " : "") + (type == C.TRACK_TYPE_AUDIO ? "Áudio: " : "Legenda: ") + name);
++                    names.add((group.isTrackSelected(i) ? "✓ " : "") + (type == C.TRACK_TYPE_AUDIO ? "Áudio: " : "Legenda: ") + name + (group.isTrackSupported(i) ? "" : " (sem suporte)"));
 +                    final int index = i;
 +                    actions.add(() -> {
 +                        if (video.player == null) return;
@@ -378,7 +402,7 @@ index 0000000..6eeaf9d
 +    }
 +}
 diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Components/VideoPlayer.java b/TMessagesProj/src/main/java/org/telegram/ui/Components/VideoPlayer.java
-index ebee685..ec4c0dd 100644
+index ebee685..3d2572d 100644
 --- a/TMessagesProj/src/main/java/org/telegram/ui/Components/VideoPlayer.java
 +++ b/TMessagesProj/src/main/java/org/telegram/ui/Components/VideoPlayer.java
 @@ -163,6 +163,12 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
@@ -394,6 +418,15 @@ index ebee685..ec4c0dd 100644
      private ExoPlayer audioPlayer;
      private DefaultBandwidthMeter bandwidthMeter;
      private MappingTrackSelector trackSelector;
+@@ -264,7 +270,7 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
+             if (audioVisualizerDelegate != null) {
+                 factory = new AudioVisualizerRenderersFactory(ApplicationLoader.applicationContext);
+             } else {
+-                factory = new DefaultRenderersFactory(ApplicationLoader.applicationContext);
++                factory = new io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory(ApplicationLoader.applicationContext);
+             }
+             factory.setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON);
+             // factory.setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER);
 @@ -384,6 +390,11 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
                  }
                  return hlsMediaSourceFactory.createMediaSource(mediaItem);
@@ -465,3 +498,15 @@ index cf5884d..c08e434 100644
                          isStreaming = true;
                          checkProgress(0, false, false);
                      }
+diff --git a/TMessagesProj_AppStandalone/build.gradle b/TMessagesProj_AppStandalone/build.gradle
+index 1d54701..b3ca7a8 100644
+--- a/TMessagesProj_AppStandalone/build.gradle
++++ b/TMessagesProj_AppStandalone/build.gradle
+@@ -65,6 +65,7 @@ android {
+     packaging {
+         jniLibs {
+             useLegacyPackaging = true
++            pickFirsts += '**/libc++_shared.so'
+         }
+     }
+ 
