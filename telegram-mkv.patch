@@ -363,10 +363,10 @@ index 0000000..3781cbd
 +}
 diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Components/TrackMenu.java b/TMessagesProj/src/main/java/org/telegram/ui/Components/TrackMenu.java
 new file mode 100644
-index 0000000..43f0f20
+index 0000000..08a55f6
 --- /dev/null
 +++ b/TMessagesProj/src/main/java/org/telegram/ui/Components/TrackMenu.java
-@@ -0,0 +1,98 @@
+@@ -0,0 +1,107 @@
 +package org.telegram.ui.Components;
 +
 +import android.content.Context;
@@ -391,6 +391,7 @@ index 0000000..43f0f20
 +/** Audio and subtitle choice for the video viewer. Text subtitles only (not PGS images). */
 +public class TrackMenu {
 +    private TextView subtitles;
++    public static volatile String lastError;
 +
 +    public void showCues(ViewGroup parent, CueGroup group) {
 +        StringBuilder text = new StringBuilder();
@@ -460,13 +461,21 @@ index 0000000..43f0f20
 +            });
 +        }
 +        AlertDialog.Builder builder = new AlertDialog.Builder(context);
++        // No track was read: say why, so the problem can be reported with a screenshot.
++        if (names.size() <= 1) {
++            String state = video == null || video.player == null ? "player não criado" : "estado do player: " + video.player.getPlaybackState();
++            builder.setMessage(state + "\n" + (lastError == null ? "sem erro registrado" : lastError));
++            builder.setPositiveButton("OK", null);
++            builder.setTitle("Diagnóstico");
++            return builder;
++        }
 +        builder.setTitle("Áudio e legendas");
 +        builder.setItems(names.toArray(new CharSequence[0]), (d, which) -> actions.get(which).run());
 +        return builder;
 +    }
 +}
 diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Components/VideoPlayer.java b/TMessagesProj/src/main/java/org/telegram/ui/Components/VideoPlayer.java
-index ebee685..3d2572d 100644
+index ebee685..7f71a67 100644
 --- a/TMessagesProj/src/main/java/org/telegram/ui/Components/VideoPlayer.java
 +++ b/TMessagesProj/src/main/java/org/telegram/ui/Components/VideoPlayer.java
 @@ -163,6 +163,12 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
@@ -503,8 +512,20 @@ index ebee685..3d2572d 100644
                  if (progressiveMediaSourceFactory == null) {
                      progressiveMediaSourceFactory = new ProgressiveMediaSource.Factory(mediaDataSourceFactory);
                  }
+@@ -1712,6 +1723,11 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
+ 
+     @Override
+     public void onPlayerError(PlaybackException error) {
++        StringBuilder details = new StringBuilder(error.getErrorCodeName());
++        for (Throwable t = error.getCause(); t != null && details.length() < 400; t = t.getCause()) {
++            details.append(" | ").append(t.getClass().getSimpleName()).append(": ").append(t.getMessage());
++        }
++        TrackMenu.lastError = details.toString();
+         AndroidUtilities.runOnUIThread(() -> {
+             Throwable cause = error.getCause();
+             if (cause instanceof MediaCodecDecoderException) {
 diff --git a/TMessagesProj/src/main/java/org/telegram/ui/PhotoViewer.java b/TMessagesProj/src/main/java/org/telegram/ui/PhotoViewer.java
-index cf5884d..c08e434 100644
+index cf5884d..4626162 100644
 --- a/TMessagesProj/src/main/java/org/telegram/ui/PhotoViewer.java
 +++ b/TMessagesProj/src/main/java/org/telegram/ui/PhotoViewer.java
 @@ -2152,6 +2152,8 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
@@ -533,16 +554,17 @@ index cf5884d..c08e434 100644
          galleryGap = menuItem.addColoredGap();
          galleryGap.setColor(0xff181818);
          menuItem.addSubItem(gallery_menu_openin, R.drawable.msg_openin, getString(R.string.OpenInExternalApp)).setColors(0xfffafafa, 0xfffafafa);
-@@ -10592,6 +10597,8 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
+@@ -10592,6 +10597,9 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
              if (firstFrameView != null) {
                  firstFrameView.clear();
              }
 +            trackMenu.clear();
++            org.telegram.ui.Components.TrackMenu.lastError = null;
 +            videoPlayer.cuesListener = cues -> trackMenu.showCues(containerView, cues);
              videoPlayer.setDelegate(new VideoPlayer.VideoPlayerDelegate() {
  
                  private boolean firstState = true;
-@@ -11000,6 +11007,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
+@@ -11000,6 +11008,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
      }
  
      private void releasePlayer(boolean onClose) {
@@ -550,7 +572,7 @@ index cf5884d..c08e434 100644
          playerCaptionsQualityUri = null;
          AndroidUtilities.cancelRunOnUIThread(retryPlayerCaptionsVideo);
          if (playerCaptions != null) {
-@@ -20764,6 +20772,11 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
+@@ -20764,6 +20773,11 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
  
                          videoUrises = new ArrayList<>();
                          videoUrises.addAll(VideoPlayer.getQualities(currentAccount, original, alt_documents, reference, false));
