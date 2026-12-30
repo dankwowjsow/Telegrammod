@@ -1,21 +1,23 @@
 diff --git a/TMessagesProj/build.gradle b/TMessagesProj/build.gradle
-index 1bbc8b8..97884ca 100644
+index 1bbc8b8..f63e9ff 100644
 --- a/TMessagesProj/build.gradle
 +++ b/TMessagesProj/build.gradle
-@@ -115,6 +115,8 @@ dependencies {
+@@ -115,6 +115,10 @@ dependencies {
      api "androidx.media3:media3-exoplayer-dash:$media3Version"
      api "androidx.media3:media3-exoplayer-hls:$media3Version"
      api "androidx.media3:media3-decoder-ffmpeg:$media3Version"
 +    // AC-3, E-AC-3, DTS and TrueHD audio, which Telegram's FFmpeg is built without
 +    api "io.github.anilbeesetti:nextlib-media3ext:1.11.1-0.16.0"
++    // AVI, RMVB, WMV and other old formats
++    api "org.videolan.android:libvlc-all:3.7.6"
      api "androidx.media3:media3-session:$media3Version"
      api project(':TMessagesProj_Modules:jlatexmath')
      api project(':TMessagesProj_Modules:webrtc')
 diff --git a/TMessagesProj/proguard-rules.pro b/TMessagesProj/proguard-rules.pro
-index b296445..b6f3dbe 100644
+index b296445..c755a44 100644
 --- a/TMessagesProj/proguard-rules.pro
 +++ b/TMessagesProj/proguard-rules.pro
-@@ -96,4 +96,5 @@
+@@ -96,4 +96,6 @@
  
  # Use -keep to explicitly keep any other classes shrinking would remove
  #-dontoptimize
@@ -23,6 +25,24 @@ index b296445..b6f3dbe 100644
 \ No newline at end of file
 +#-dontobfuscate
 +-keep class io.github.anilbeesetti.nextlib.** { *; }
++-keep class org.videolan.** { *; }
+diff --git a/TMessagesProj/src/main/AndroidManifest.xml b/TMessagesProj/src/main/AndroidManifest.xml
+index b5f91de..b82d98f 100644
+--- a/TMessagesProj/src/main/AndroidManifest.xml
++++ b/TMessagesProj/src/main/AndroidManifest.xml
+@@ -743,6 +743,12 @@
+             android:name="com.google.android.gms.cast.framework.OPTIONS_PROVIDER_CLASS_NAME"
+             android:value="org.telegram.messenger.chromecast.ChromecastOptionsProvider" />
+ 
++        <activity
++            android:name="org.telegram.ui.VlcPlayerActivity"
++            android:exported="false"
++            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
++            android:theme="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen" />
++
+     </application>
+ 
+ </manifest>
 diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/FileLoader.java b/TMessagesProj/src/main/java/org/telegram/messenger/FileLoader.java
 index ad8d00a..21e4d9c 100644
 --- a/TMessagesProj/src/main/java/org/telegram/messenger/FileLoader.java
@@ -37,7 +57,7 @@ index ad8d00a..21e4d9c 100644
  
      public static boolean copyFile(InputStream sourceFile, File destFile) throws IOException {
 diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/MessageObject.java b/TMessagesProj/src/main/java/org/telegram/messenger/MessageObject.java
-index 7c46423..5bcc235 100644
+index 7c46423..24c3043 100644
 --- a/TMessagesProj/src/main/java/org/telegram/messenger/MessageObject.java
 +++ b/TMessagesProj/src/main/java/org/telegram/messenger/MessageObject.java
 @@ -6943,7 +6943,7 @@ public class MessageObject {
@@ -49,7 +69,7 @@ index 7c46423..5bcc235 100644
                  type = TYPE_VIDEO;
              } else if (isVoice()) {
                  type = TYPE_VOICE;
-@@ -10445,15 +10445,15 @@ public class MessageObject {
+@@ -10445,16 +10445,16 @@ public class MessageObject {
          if (SharedConfig.streamAllVideo) {
              return true;
          }
@@ -66,15 +86,20 @@ index 7c46423..5bcc235 100644
 -        if (SharedConfig.streamMkv && "video/x-matroska".equals(document.mime_type)) {
 -            return true;
 -        }
-         return false;
+-        return false;
++        return SharedConfig.streamMkv && "video/mp4".equals(document.mime_type) && isVideoDocument(document);
      }
  
-@@ -10790,12 +10790,29 @@ public class MessageObject {
+     public static long getDialogId(TLRPC.Message message) {
+@@ -10790,12 +10790,28 @@ public class MessageObject {
          if (isAnimated && (width > 1280 || height > 1280)) {
              isAnimated = false;
          }
 -        if (SharedConfig.streamMkv && !isVideo && "video/x-matroska".equals(document.mime_type)) {
-+        if (SharedConfig.streamMkv && !isVideo && isExtraVideoMime(document.mime_type)) {
++        if (isVlcName(filename)) {
++            return false;
++        }
++        if (SharedConfig.streamMkv && !isVideo && (isExtraVideoMime(document.mime_type) || "video/mp4".equals(document.mime_type))) {
              isVideo = true;
          }
          return isVideo && !isAnimated;
@@ -84,10 +109,6 @@ index 7c46423..5bcc235 100644
 +        if (mime == null) return false;
 +        switch (mime) {
 +            case "video/x-matroska":
-+            case "video/x-msvideo":
-+            case "video/avi":
-+            case "video/msvideo":
-+            case "video/vnd.avi":
 +            case "video/quicktime":
 +            case "video/mp2t":
 +            case "video/x-flv":
@@ -100,13 +121,30 @@ index 7c46423..5bcc235 100644
      public static boolean isV(String ext) {
          if (ext == null) return true;
          switch (ext.toLowerCase().hashCode()) {
-@@ -11552,8 +11569,17 @@ public class MessageObject {
+@@ -11552,8 +11568,34 @@ public class MessageObject {
          return isMusicMessage(messageOwner) && !isVideo() && !isRoundVideo();
      }
  
++    /** Formats played by the VLC screen instead of the Telegram viewer. */
++    public static boolean isVlcName(String filename) {
++        if (filename == null) return false;
++        String ext = filename.substring(filename.lastIndexOf('.') + 1).toLowerCase(java.util.Locale.US);
++        switch (ext) {
++            case "avi": case "divx": case "rmvb": case "rm": case "wmv": case "asf": case "mpg": case "mpeg": case "vob": case "ogm":
++                return true;
++            default:
++                return false;
++        }
++    }
++
++    public boolean isVlcFile() {
++        TLRPC.Document document = getDocument();
++        return document != null && isVlcName(FileLoader.getDocumentFileName(document));
++    }
++
 +    public boolean isGroupedVideoFile() {
 +        TLRPC.Document document = getDocument();
-+        if (getGroupId() == 0 || document == null || !isExtraVideoMime(document.mime_type)) return false;
++        if (getGroupId() == 0 || document == null || !(isExtraVideoMime(document.mime_type) || "video/mp4".equals(document.mime_type))) return false;
 +        for (int a = 0; a < document.attributes.size(); a++) {
 +            if (document.attributes.get(a) instanceof TLRPC.TL_documentAttributeVideo) return false;
 +        }
@@ -142,7 +180,7 @@ index f0c98d1..a3664a0 100644
              suggestAnimatedEmoji = preferences.getBoolean("suggestAnimatedEmoji", true);
              overrideDevicePerformanceClass = preferences.getInt("overrideDevicePerformanceClass", -1);
 diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageCell.java b/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageCell.java
-index a96c7d9..435eb1c 100644
+index a96c7d9..df9e0aa 100644
 --- a/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageCell.java
 +++ b/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageCell.java
 @@ -3420,7 +3420,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
@@ -177,7 +215,7 @@ index a96c7d9..435eb1c 100644
              delegate.didPressImage(this, lastTouchX, lastTouchY, false);
          } else if (documentAttachType == DOCUMENT_ATTACH_TYPE_DOCUMENT) {
 -            if (buttonState == -1) {
-+            if (buttonState == -1 || currentMessageObject.isGroupedVideoFile()) {
++            if (buttonState == -1 || (currentMessageObject.isGroupedVideoFile() || currentMessageObject.isVlcFile())) {
                  delegate.didPressImage(this, lastTouchX, lastTouchY, false);
              }
          } else if (currentMessageObject.sponsoredMedia != null) {
@@ -196,7 +234,7 @@ index a96c7d9..435eb1c 100644
  
 +    // Videos in a file list: the round button plays by streaming instead of downloading.
 +    private void pressFileButton() {
-+        if (buttonState == 0 && currentMessageObject != null && currentMessageObject.isGroupedVideoFile()) {
++        if (buttonState == 0 && currentMessageObject != null && (currentMessageObject.isGroupedVideoFile() || currentMessageObject.isVlcFile())) {
 +            didClickedImage();
 +        } else {
 +            didPressButton(true, false);
@@ -207,12 +245,27 @@ index a96c7d9..435eb1c 100644
          if (currentMessageObject == null || currentMessageObject.hasExtendedMedia()) {
              return MediaActionDrawable.ICON_NONE;
          }
-+        if (buttonState == 0 && currentMessageObject.isGroupedVideoFile()) {
++        if (buttonState == 0 && (currentMessageObject.isGroupedVideoFile() || currentMessageObject.isVlcFile())) {
 +            return MediaActionDrawable.ICON_PLAY;
 +        }
          if (documentAttachType == DOCUMENT_ATTACH_TYPE_ROUND && currentMessageObject.isVoiceTranscriptionOpen() && canStreamVideo) {
              if (buttonState == 1 || buttonState == 4) {
                  return MediaActionDrawable.ICON_PAUSE;
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
+index 64cc01d..06b99c7 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
+@@ -43198,6 +43198,10 @@ public class ChatActivity extends BaseFragment implements
+         @Override
+         public void didPressImage(ChatMessageCell cell, float x, float y, boolean fullPreview) {
+             MessageObject message = cell.getMessageObject();
++            if (message.isVlcFile() && getParentActivity() != null) {
++                VlcPlayerActivity.open(getParentActivity(), message);
++                return;
++            }
+             if (message.type == MessageObject.TYPE_STORY) {
+                 if (message.messageOwner.media.storyItem != null && !(message.messageOwner.media.storyItem instanceof TL_stories.TL_storyItemDeleted)) {
+                     TL_stories.StoryItem storyItem = message.messageOwner.media.storyItem;
 diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Components/EstimatedMkvSeek.java b/TMessagesProj/src/main/java/org/telegram/ui/Components/EstimatedMkvSeek.java
 new file mode 100644
 index 0000000..3781cbd
@@ -634,6 +687,302 @@ index cf5884d..4626162 100644
                          isStreaming = true;
                          checkProgress(0, false, false);
                      }
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/VlcPlayerActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/VlcPlayerActivity.java
+new file mode 100644
+index 0000000..074962e
+--- /dev/null
++++ b/TMessagesProj/src/main/java/org/telegram/ui/VlcPlayerActivity.java
+@@ -0,0 +1,290 @@
++package org.telegram.ui;
++
++import android.app.Activity;
++import android.app.AlertDialog;
++import android.content.Context;
++import android.content.Intent;
++import android.graphics.Color;
++import android.net.Uri;
++import android.os.Bundle;
++import android.view.Gravity;
++import android.view.View;
++import android.view.WindowManager;
++import android.widget.Button;
++import android.widget.FrameLayout;
++import android.widget.LinearLayout;
++import android.widget.SeekBar;
++import android.widget.TextView;
++import android.widget.Toast;
++
++import androidx.media3.common.C;
++import androidx.media3.datasource.DataSpec;
++
++import org.telegram.messenger.FileLoader;
++import org.telegram.messenger.FileStreamLoadOperation;
++import org.telegram.messenger.MessageObject;
++import org.videolan.libvlc.LibVLC;
++import org.videolan.libvlc.Media;
++import org.videolan.libvlc.MediaPlayer;
++import org.videolan.libvlc.util.VLCVideoLayout;
++
++import java.io.BufferedReader;
++import java.io.File;
++import java.io.IOException;
++import java.io.InputStreamReader;
++import java.io.OutputStream;
++import java.net.InetAddress;
++import java.net.ServerSocket;
++import java.net.Socket;
++import java.util.ArrayList;
++import java.util.UUID;
++
++/**
++ * Plays the formats ExoPlayer can't (AVI, RMVB, WMV...) with libVLC. A file still in Telegram is streamed to VLC
++ * through a small HTTP server on the phone itself, so it starts before the download ends and can seek.
++ */
++public class VlcPlayerActivity extends Activity {
++
++    private static MessageObject pending;
++
++    private MessageObject message;
++    private LibVLC vlc;
++    private MediaPlayer player;
++    private VLCVideoLayout video;
++    private SeekBar bar;
++    private TextView time;
++    private LinearLayout controls;
++    private boolean dragging;
++    private ServerSocket server;
++    private final String token = UUID.randomUUID().toString();
++    private final ArrayList<FileStreamLoadOperation> streams = new ArrayList<>();
++
++    public static void open(Context context, MessageObject message) {
++        pending = message;
++        context.startActivity(new Intent(context, VlcPlayerActivity.class));
++    }
++
++    @Override
++    protected void onCreate(Bundle state) {
++        super.onCreate(state);
++        message = pending;
++        if (message == null || message.getDocument() == null) {
++            finish();
++            return;
++        }
++        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
++        buildViews();
++        try {
++            vlc = new LibVLC(this, new ArrayList<>());
++            player = new MediaPlayer(vlc);
++            Media media = new Media(vlc, source());
++            media.setHWDecoderEnabled(true, false);
++            media.addOption(":network-caching=3000");
++            player.setMedia(media);
++            media.release();
++            player.setEventListener(event -> runOnUiThread(() -> onEvent(event.type)));
++        } catch (Throwable e) {
++            Toast.makeText(this, "Não foi possível abrir: " + e.getMessage(), Toast.LENGTH_LONG).show();
++            finish();
++        }
++    }
++
++    private Uri source() throws IOException {
++        File file = FileLoader.getInstance(message.currentAccount).getPathToMessage(message.messageOwner);
++        if (file != null && file.exists() && file.length() == message.getDocument().size) {
++            return Uri.fromFile(file);
++        }
++        server = new ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"));
++        new Thread(() -> {
++            while (!server.isClosed()) {
++                try {
++                    Socket socket = server.accept();
++                    new Thread(() -> serve(socket)).start();
++                } catch (IOException ignored) {
++                }
++            }
++        }).start();
++        return Uri.parse("http://127.0.0.1:" + server.getLocalPort() + "/" + token);
++    }
++
++    private void serve(Socket socket) {
++        FileStreamLoadOperation stream = null;
++        try (Socket s = socket) {
++            BufferedReader in = new BufferedReader(new InputStreamReader(s.getInputStream()));
++            String request = in.readLine();
++            if (request == null || !request.contains("/" + token)) return;
++            long from = 0;
++            for (String line = in.readLine(); line != null && line.length() > 0; line = in.readLine()) {
++                if (line.toLowerCase().startsWith("range:")) {
++                    String range = line.substring(line.indexOf('=') + 1).trim();
++                    int dash = range.indexOf('-');
++                    if (dash > 0) from = Long.parseLong(range.substring(0, dash));
++                }
++            }
++            long size = message.getDocument().size;
++            OutputStream out = s.getOutputStream();
++            if (from >= size) {
++                out.write("HTTP/1.1 416 Range Not Satisfiable\r\nConnection: close\r\n\r\n".getBytes());
++                return;
++            }
++            String head = "HTTP/1.1 206 Partial Content\r\nContent-Type: application/octet-stream\r\nAccept-Ranges: bytes\r\n"
++                    + "Content-Range: bytes " + from + "-" + (size - 1) + "/" + size + "\r\n"
++                    + "Content-Length: " + (size - from) + "\r\nConnection: close\r\n\r\n";
++            out.write(head.getBytes());
++            if (request.startsWith("HEAD")) return;
++            stream = new FileStreamLoadOperation();
++            synchronized (streams) {
++                streams.add(stream);
++            }
++            stream.open(new DataSpec(FileStreamLoadOperation.prepareUri(message.currentAccount, message.getDocument(), message), from, C.LENGTH_UNSET));
++            byte[] buffer = new byte[64 * 1024];
++            while (!server.isClosed()) {
++                int read = stream.read(buffer, 0, buffer.length);
++                if (read < 0) break;
++                out.write(buffer, 0, read);
++            }
++        } catch (Exception ignored) {
++            // VLC drops the connection every time it seeks.
++        } finally {
++            if (stream != null) {
++                synchronized (streams) {
++                    if (streams.remove(stream)) stream.close();
++                }
++            }
++        }
++    }
++
++    private void buildViews() {
++        FrameLayout root = new FrameLayout(this);
++        root.setBackgroundColor(Color.BLACK);
++        video = new VLCVideoLayout(this);
++        root.addView(video, new FrameLayout.LayoutParams(-1, -1));
++
++        controls = new LinearLayout(this);
++        controls.setOrientation(LinearLayout.VERTICAL);
++        controls.setBackgroundColor(0x99000000);
++        controls.setPadding(24, 16, 24, 48);
++        time = new TextView(this);
++        time.setTextColor(Color.WHITE);
++        time.setText("Carregando…");
++        controls.addView(time);
++        bar = new SeekBar(this);
++        bar.setMax(1000);
++        controls.addView(bar, new LinearLayout.LayoutParams(-1, -2));
++        LinearLayout buttons = new LinearLayout(this);
++        buttons.setGravity(Gravity.CENTER);
++        button(buttons, "Play / Pausa", v -> {
++            if (player.isPlaying()) player.pause(); else player.play();
++        });
++        button(buttons, "Áudio", v -> tracks("Áudio", true));
++        button(buttons, "Legendas", v -> tracks("Legendas", false));
++        controls.addView(buttons);
++        root.addView(controls, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
++        video.setOnClickListener(v -> toggleControls());
++        root.setOnClickListener(v -> toggleControls());
++
++        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
++            @Override
++            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
++            }
++
++            @Override
++            public void onStartTrackingTouch(SeekBar seekBar) {
++                dragging = true;
++            }
++
++            @Override
++            public void onStopTrackingTouch(SeekBar seekBar) {
++                dragging = false;
++                // Some old files have no known length: then seek by position.
++                if (player.getLength() > 0) {
++                    player.setTime(player.getLength() * seekBar.getProgress() / 1000);
++                } else {
++                    player.setPosition(seekBar.getProgress() / 1000f);
++                }
++            }
++        });
++        setContentView(root);
++    }
++
++    private void button(LinearLayout row, String text, View.OnClickListener listener) {
++        Button button = new Button(this);
++        button.setText(text);
++        button.setOnClickListener(listener);
++        row.addView(button);
++    }
++
++    private void toggleControls() {
++        controls.setVisibility(controls.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
++    }
++
++    private void tracks(String title, boolean audio) {
++        MediaPlayer.TrackDescription[] list = audio ? player.getAudioTracks() : player.getSpuTracks();
++        if (list == null || list.length == 0) {
++            Toast.makeText(this, "Nenhuma faixa encontrada", Toast.LENGTH_SHORT).show();
++            return;
++        }
++        CharSequence[] names = new CharSequence[list.length];
++        int current = audio ? player.getAudioTrack() : player.getSpuTrack();
++        for (int i = 0; i < list.length; i++) {
++            names[i] = (list[i].id == current ? "✓ " : "") + list[i].name;
++        }
++        new AlertDialog.Builder(this).setTitle(title).setItems(names, (d, which) -> {
++            if (audio) player.setAudioTrack(list[which].id); else player.setSpuTrack(list[which].id);
++        }).show();
++    }
++
++    private static String clock(long ms) {
++        long s = Math.max(0, ms) / 1000;
++        return String.format(java.util.Locale.US, "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60);
++    }
++
++    private void onEvent(int type) {
++        if (player == null) return;
++        if (type == MediaPlayer.Event.TimeChanged || type == MediaPlayer.Event.PositionChanged) {
++            time.setText(clock(player.getTime()) + " / " + clock(player.getLength()));
++            if (!dragging) bar.setProgress((int) (player.getPosition() * 1000));
++        } else if (type == MediaPlayer.Event.EncounteredError) {
++            time.setText("O VLC não conseguiu reproduzir este arquivo");
++            controls.setVisibility(View.VISIBLE);
++        }
++    }
++
++    @Override
++    protected void onStart() {
++        super.onStart();
++        if (player != null) {
++            player.attachViews(video, null, true, false);
++            player.play();
++        }
++    }
++
++    @Override
++    protected void onStop() {
++        if (player != null) {
++            player.pause();
++            player.detachViews();
++        }
++        super.onStop();
++    }
++
++    @Override
++    protected void onDestroy() {
++        try {
++            if (server != null) server.close();
++        } catch (IOException ignored) {
++        }
++        synchronized (streams) {
++            for (FileStreamLoadOperation stream : streams) stream.close();
++            streams.clear();
++        }
++        if (player != null) {
++            player.setEventListener(null);
++            player.stop();
++            player.release();
++            player = null;
++        }
++        if (vlc != null) vlc.release();
++        super.onDestroy();
++    }
++}
 diff --git a/TMessagesProj_AppStandalone/build.gradle b/TMessagesProj_AppStandalone/build.gradle
 index 1d54701..b3ca7a8 100644
 --- a/TMessagesProj_AppStandalone/build.gradle
