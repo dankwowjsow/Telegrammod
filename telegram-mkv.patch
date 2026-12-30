@@ -1,5 +1,5 @@
 diff --git a/TMessagesProj/build.gradle b/TMessagesProj/build.gradle
-index 739bb947e..ff7c2008b 100644
+index 1bbc8b8..f63e9ff 100644
 --- a/TMessagesProj/build.gradle
 +++ b/TMessagesProj/build.gradle
 @@ -115,6 +115,10 @@ dependencies {
@@ -11,13 +11,13 @@ index 739bb947e..ff7c2008b 100644
 +    // AVI, RMVB, WMV and other old formats
 +    api "org.videolan.android:libvlc-all:3.7.6"
      api "androidx.media3:media3-session:$media3Version"
-     api "androidx.media3:media3-effect:$media3Version"
-     api "androidx.media3:media3-transformer:$media3Version"
+     api project(':TMessagesProj_Modules:jlatexmath')
+     api project(':TMessagesProj_Modules:webrtc')
 diff --git a/TMessagesProj/proguard-rules.pro b/TMessagesProj/proguard-rules.pro
-index e8cdf6a8e..580f57125 100644
+index b296445..c755a44 100644
 --- a/TMessagesProj/proguard-rules.pro
 +++ b/TMessagesProj/proguard-rules.pro
-@@ -98,4 +98,6 @@
+@@ -96,4 +96,6 @@
  
  # Use -keep to explicitly keep any other classes shrinking would remove
  #-dontoptimize
@@ -27,10 +27,10 @@ index e8cdf6a8e..580f57125 100644
 +-keep class io.github.anilbeesetti.nextlib.** { *; }
 +-keep class org.videolan.** { *; }
 diff --git a/TMessagesProj/src/main/AndroidManifest.xml b/TMessagesProj/src/main/AndroidManifest.xml
-index 635c98242..e621134e6 100644
+index b5f91de..b82d98f 100644
 --- a/TMessagesProj/src/main/AndroidManifest.xml
 +++ b/TMessagesProj/src/main/AndroidManifest.xml
-@@ -744,6 +744,12 @@
+@@ -743,6 +743,12 @@
              android:name="com.google.android.gms.cast.framework.OPTIONS_PROVIDER_CLASS_NAME"
              android:value="org.telegram.messenger.chromecast.ChromecastOptionsProvider" />
  
@@ -44,10 +44,10 @@ index 635c98242..e621134e6 100644
  
  </manifest>
 diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/FileLoader.java b/TMessagesProj/src/main/java/org/telegram/messenger/FileLoader.java
-index dd155ceaa..1e8c06d49 100644
+index ad8d00a..21e4d9c 100644
 --- a/TMessagesProj/src/main/java/org/telegram/messenger/FileLoader.java
 +++ b/TMessagesProj/src/main/java/org/telegram/messenger/FileLoader.java
-@@ -1784,7 +1784,7 @@ public class FileLoader extends BaseController {
+@@ -1775,7 +1775,7 @@ public class FileLoader extends BaseController {
      }
  
      public static boolean isVideoMimeType(String mime) {
@@ -57,10 +57,10 @@ index dd155ceaa..1e8c06d49 100644
  
      public static boolean copyFile(InputStream sourceFile, File destFile) throws IOException {
 diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/MessageObject.java b/TMessagesProj/src/main/java/org/telegram/messenger/MessageObject.java
-index 65dc0d813..88b8eb103 100644
+index 7c46423..24c3043 100644
 --- a/TMessagesProj/src/main/java/org/telegram/messenger/MessageObject.java
 +++ b/TMessagesProj/src/main/java/org/telegram/messenger/MessageObject.java
-@@ -6956,7 +6956,7 @@ public class MessageObject {
+@@ -6943,7 +6943,7 @@ public class MessageObject {
                  type = TYPE_GEO;
              } else if (isRoundVideo()) {
                  type = TYPE_ROUND_VIDEO;
@@ -69,7 +69,7 @@ index 65dc0d813..88b8eb103 100644
                  type = TYPE_VIDEO;
              } else if (isVoice()) {
                  type = TYPE_VOICE;
-@@ -10596,16 +10596,16 @@ public class MessageObject {
+@@ -10445,16 +10445,16 @@ public class MessageObject {
          if (SharedConfig.streamAllVideo) {
              return true;
          }
@@ -91,7 +91,7 @@ index 65dc0d813..88b8eb103 100644
      }
  
      public static long getDialogId(TLRPC.Message message) {
-@@ -10941,12 +10941,28 @@ public class MessageObject {
+@@ -10790,12 +10790,28 @@ public class MessageObject {
          if (isAnimated && (width > 1280 || height > 1280)) {
              isAnimated = false;
          }
@@ -121,7 +121,7 @@ index 65dc0d813..88b8eb103 100644
      public static boolean isV(String ext) {
          if (ext == null) return true;
          switch (ext.toLowerCase().hashCode()) {
-@@ -11717,8 +11733,34 @@ public class MessageObject {
+@@ -11552,8 +11568,34 @@ public class MessageObject {
          return isMusicMessage(messageOwner) && !isVideo() && !isRoundVideo();
      }
  
@@ -158,10 +158,10 @@ index 65dc0d813..88b8eb103 100644
  
      public boolean isVoice() {
 diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/SharedConfig.java b/TMessagesProj/src/main/java/org/telegram/messenger/SharedConfig.java
-index bedea8566..61f539f3d 100644
+index f0c98d1..a3664a0 100644
 --- a/TMessagesProj/src/main/java/org/telegram/messenger/SharedConfig.java
 +++ b/TMessagesProj/src/main/java/org/telegram/messenger/SharedConfig.java
-@@ -293,7 +293,7 @@ public class SharedConfig {
+@@ -295,7 +295,7 @@ public class SharedConfig {
      public static boolean noSoundHintShowed = false;
      public static boolean streamMedia = true;
      public static boolean streamAllVideo = false;
@@ -170,7 +170,7 @@ index bedea8566..61f539f3d 100644
      public static boolean saveStreamMedia = true;
      public static boolean pauseMusicOnRecord = false;
      public static boolean pauseMusicOnMedia = false;
-@@ -642,7 +642,7 @@ public class SharedConfig {
+@@ -629,7 +629,7 @@ public class SharedConfig {
              compactMode = preferences.getBoolean("compactMode", false);
              forceDisableTabletMode = preferences.getBoolean("forceDisableTabletMode", false);
              streamAllVideo = preferences.getBoolean("streamAllVideo", BuildVars.DEBUG_VERSION);
@@ -180,10 +180,10 @@ index bedea8566..61f539f3d 100644
              suggestAnimatedEmoji = preferences.getBoolean("suggestAnimatedEmoji", true);
              overrideDevicePerformanceClass = preferences.getInt("overrideDevicePerformanceClass", -1);
 diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageCell.java b/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageCell.java
-index a614ddbda..01c2a8d27 100644
+index a96c7d9..df9e0aa 100644
 --- a/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageCell.java
 +++ b/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageCell.java
-@@ -3604,7 +3604,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
+@@ -3420,7 +3420,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                      if (drawVideoImageButton) {
                          didClickedImage();
                      } else {
@@ -192,7 +192,7 @@ index a614ddbda..01c2a8d27 100644
                      }
                      invalidate();
                  } else if (miniButtonPressed == 1) {
-@@ -3619,7 +3619,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
+@@ -3435,7 +3435,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                          didClickedImage();
                      } else if (buttonState == 0) {
                          playSoundEffect(SoundEffectConstants.CLICK);
@@ -201,7 +201,7 @@ index a614ddbda..01c2a8d27 100644
                      }
                      invalidate();
                  }
-@@ -3688,7 +3688,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
+@@ -3501,7 +3501,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                  if (event.getAction() == MotionEvent.ACTION_UP) {
                      buttonPressed = 0;
                      playSoundEffect(SoundEffectConstants.CLICK);
@@ -210,7 +210,7 @@ index a614ddbda..01c2a8d27 100644
                      invalidate();
                  } else if (event.getAction() == MotionEvent.ACTION_CANCEL) {
                      buttonPressed = 0;
-@@ -6157,7 +6157,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
+@@ -5551,7 +5551,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
          } else if (currentMessageObject.type == MessageObject.TYPE_GEO || currentMessageObject.type == MessageObject.TYPE_POLL || currentMessageObject.type == MessageObject.TYPE_STORY || currentMessageObject.type == MessageObject.TYPE_STORY_MENTION) {
              delegate.didPressImage(this, lastTouchX, lastTouchY, false);
          } else if (documentAttachType == DOCUMENT_ATTACH_TYPE_DOCUMENT) {
@@ -219,7 +219,7 @@ index a614ddbda..01c2a8d27 100644
                  delegate.didPressImage(this, lastTouchX, lastTouchY, false);
              }
          } else if (currentMessageObject.sponsoredMedia != null) {
-@@ -12045,7 +12045,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
+@@ -11354,7 +11354,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
              }
              seekBarWaveform.setMessageObject(messageObject);
              return 0;
@@ -228,7 +228,7 @@ index a614ddbda..01c2a8d27 100644
              documentAttachType = DOCUMENT_ATTACH_TYPE_VIDEO;
              if (!messageObject.needDrawBluredPreview()) {
                  updatePlayingMessageProgress();
-@@ -15265,10 +15265,22 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
+@@ -14449,10 +14449,22 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
          }
      }
  
@@ -252,10 +252,10 @@ index a614ddbda..01c2a8d27 100644
              if (buttonState == 1 || buttonState == 4) {
                  return MediaActionDrawable.ICON_PAUSE;
 diff --git a/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
-index 0d708c5cf..145993230 100644
+index 64cc01d..06b99c7 100644
 --- a/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
 +++ b/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
-@@ -43649,6 +43649,10 @@ public class ChatActivity extends BaseFragment implements
+@@ -43198,6 +43198,10 @@ public class ChatActivity extends BaseFragment implements
          @Override
          public void didPressImage(ChatMessageCell cell, float x, float y, boolean fullPreview) {
              MessageObject message = cell.getMessageObject();
@@ -268,7 +268,7 @@ index 0d708c5cf..145993230 100644
                      TL_stories.StoryItem storyItem = message.messageOwner.media.storyItem;
 diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Components/EstimatedMkvSeek.java b/TMessagesProj/src/main/java/org/telegram/ui/Components/EstimatedMkvSeek.java
 new file mode 100644
-index 000000000..3781cbd46
+index 0000000..3781cbd
 --- /dev/null
 +++ b/TMessagesProj/src/main/java/org/telegram/ui/Components/EstimatedMkvSeek.java
 @@ -0,0 +1,192 @@
@@ -466,7 +466,7 @@ index 000000000..3781cbd46
 +}
 diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Components/TrackMenu.java b/TMessagesProj/src/main/java/org/telegram/ui/Components/TrackMenu.java
 new file mode 100644
-index 000000000..08a55f6a5
+index 0000000..08a55f6
 --- /dev/null
 +++ b/TMessagesProj/src/main/java/org/telegram/ui/Components/TrackMenu.java
 @@ -0,0 +1,107 @@
@@ -578,10 +578,10 @@ index 000000000..08a55f6a5
 +    }
 +}
 diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Components/VideoPlayer.java b/TMessagesProj/src/main/java/org/telegram/ui/Components/VideoPlayer.java
-index b220f4646..a37d12660 100644
+index ebee685..7f71a67 100644
 --- a/TMessagesProj/src/main/java/org/telegram/ui/Components/VideoPlayer.java
 +++ b/TMessagesProj/src/main/java/org/telegram/ui/Components/VideoPlayer.java
-@@ -174,6 +174,12 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
+@@ -163,6 +163,12 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
      }
  
      public ExoPlayer player;
@@ -594,7 +594,7 @@ index b220f4646..a37d12660 100644
      private ExoPlayer audioPlayer;
      private DefaultBandwidthMeter bandwidthMeter;
      private MappingTrackSelector trackSelector;
-@@ -306,7 +312,7 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
+@@ -264,7 +270,7 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
              if (audioVisualizerDelegate != null) {
                  factory = new AudioVisualizerRenderersFactory(ApplicationLoader.applicationContext);
              } else {
@@ -603,7 +603,7 @@ index b220f4646..a37d12660 100644
              }
              factory.setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON);
              // factory.setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER);
-@@ -433,6 +439,11 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
+@@ -384,6 +390,11 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
                  }
                  return hlsMediaSourceFactory.createMediaSource(mediaItem);
              default:
@@ -615,7 +615,7 @@ index b220f4646..a37d12660 100644
                  if (progressiveMediaSourceFactory == null) {
                      progressiveMediaSourceFactory = new ProgressiveMediaSource.Factory(mediaDataSourceFactory);
                  }
-@@ -1801,6 +1812,11 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
+@@ -1712,6 +1723,11 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
  
      @Override
      public void onPlayerError(PlaybackException error) {
@@ -628,19 +628,19 @@ index b220f4646..a37d12660 100644
              Throwable cause = error.getCause();
              if (cause instanceof MediaCodecDecoderException) {
 diff --git a/TMessagesProj/src/main/java/org/telegram/ui/PhotoViewer.java b/TMessagesProj/src/main/java/org/telegram/ui/PhotoViewer.java
-index 1a8cfd91b..b71a4088e 100644
+index cf5884d..4626162 100644
 --- a/TMessagesProj/src/main/java/org/telegram/ui/PhotoViewer.java
 +++ b/TMessagesProj/src/main/java/org/telegram/ui/PhotoViewer.java
-@@ -2154,6 +2154,8 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
+@@ -2152,6 +2152,8 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
+     private final static int gallery_menu_chromecast = 24;
      private final static int gallery_menu_create_sticker = 25;
      private final static int gallery_menu_live_captions = 126;
-     private final static int gallery_menu_edit_caption = 127;
-+    private final static int gallery_menu_tracks = 128;
++    private final static int gallery_menu_tracks = 127;
 +    private final org.telegram.ui.Components.TrackMenu trackMenu = new org.telegram.ui.Components.TrackMenu();
  
      // Live captions of the video being watched (VideoPlayerCaptions): their item in the player's menu, as in calls
      private org.telegram.ui.Components.VideoPlayerCaptions playerCaptions;
-@@ -5611,6 +5613,8 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
+@@ -5595,6 +5597,8 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                      }
                  } else if (id == gallery_menu_share || id == gallery_menu_share2) {
                      onSharePressed();
@@ -649,7 +649,7 @@ index 1a8cfd91b..b71a4088e 100644
                  } else if (id == gallery_menu_openin) {
                      try {
                          if (isEmbedVideo) {
-@@ -6003,6 +6007,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
+@@ -5987,6 +5991,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                  menuItem.toggleSubMenu();
              }
          });
@@ -657,7 +657,7 @@ index 1a8cfd91b..b71a4088e 100644
          galleryGap = menuItem.addColoredGap();
          galleryGap.setColor(0xff181818);
          menuItem.addSubItem(gallery_menu_openin, R.drawable.msg_openin, getString(R.string.OpenInExternalApp)).setColors(0xfffafafa, 0xfffafafa);
-@@ -10612,6 +10617,9 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
+@@ -10592,6 +10597,9 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
              if (firstFrameView != null) {
                  firstFrameView.clear();
              }
@@ -667,7 +667,7 @@ index 1a8cfd91b..b71a4088e 100644
              videoPlayer.setDelegate(new VideoPlayer.VideoPlayerDelegate() {
  
                  private boolean firstState = true;
-@@ -11020,6 +11028,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
+@@ -11000,6 +11008,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
      }
  
      private void releasePlayer(boolean onClose) {
@@ -675,7 +675,7 @@ index 1a8cfd91b..b71a4088e 100644
          playerCaptionsQualityUri = null;
          AndroidUtilities.cancelRunOnUIThread(retryPlayerCaptionsVideo);
          if (playerCaptions != null) {
-@@ -20800,6 +20809,11 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
+@@ -20764,6 +20773,11 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
  
                          videoUrises = new ArrayList<>();
                          videoUrises.addAll(VideoPlayer.getQualities(currentAccount, original, alt_documents, reference, false));
@@ -689,7 +689,7 @@ index 1a8cfd91b..b71a4088e 100644
                      }
 diff --git a/TMessagesProj/src/main/java/org/telegram/ui/VlcPlayerActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/VlcPlayerActivity.java
 new file mode 100644
-index 000000000..074962e22
+index 0000000..074962e
 --- /dev/null
 +++ b/TMessagesProj/src/main/java/org/telegram/ui/VlcPlayerActivity.java
 @@ -0,0 +1,290 @@
@@ -984,10 +984,10 @@ index 000000000..074962e22
 +    }
 +}
 diff --git a/TMessagesProj_AppStandalone/build.gradle b/TMessagesProj_AppStandalone/build.gradle
-index 8f7045bf1..cbc9a7f32 100644
+index 1d54701..b3ca7a8 100644
 --- a/TMessagesProj_AppStandalone/build.gradle
 +++ b/TMessagesProj_AppStandalone/build.gradle
-@@ -66,6 +66,7 @@ android {
+@@ -65,6 +65,7 @@ android {
      packaging {
          jniLibs {
              useLegacyPackaging = true
