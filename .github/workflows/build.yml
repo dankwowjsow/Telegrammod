@@ -13,7 +13,7 @@ jobs:
       - name: Liberar espaço
         run: sudo rm -rf /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
       - name: Baixar o Telegram oficial
-        run: git clone --recursive --shallow-submodules --depth=1 https://github.com/DrKLO/Telegram.git tg
+        run: git init -q tg && cd tg && git remote add origin https://github.com/DrKLO/Telegram.git && git fetch -q --depth=1 origin 4a0740dc2a41e53bbb563eee9dafdcf3999bb8d7 && git checkout -q FETCH_HEAD && git submodule update --init --recursive --depth=1
       - name: Aplicar a modificação
         working-directory: tg
         run: git apply ../meu/telegram-mkv.patch
