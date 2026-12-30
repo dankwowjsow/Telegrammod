@@ -28,6 +28,15 @@ jobs:
           sed -i "s/APP_ID = [0-9]*;/APP_ID = $API_ID;/; s/ APP_HASH = \"[^\"]*\";/ APP_HASH = \"$API_HASH\";/" $F
           # só celulares de 64 bits, para compilar mais rápido
           sed -i 's/abiFilters .*/abiFilters "arm64-v8a"/' TMessagesProj*/build.gradle
+      - name: Usar a minha chave de assinatura
+        working-directory: tg
+        env:
+          KS: ${{ secrets.KEYSTORE_BASE64 }}
+          PW: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          test -n "$KS" && test -n "$PW"
+          echo "$KS" | tr -d '[:space:]' | base64 -d > TMessagesProj/config/release.keystore
+          sed -i "s/^RELEASE_KEY_PASSWORD=.*/RELEASE_KEY_PASSWORD=$PW/; s/^RELEASE_STORE_PASSWORD=.*/RELEASE_STORE_PASSWORD=$PW/; s/^RELEASE_KEY_ALIAS=.*/RELEASE_KEY_ALIAS=streamgram/" gradle.properties
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
