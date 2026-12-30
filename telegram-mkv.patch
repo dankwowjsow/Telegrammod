@@ -37,9 +37,18 @@ index ad8d00a..21e4d9c 100644
  
      public static boolean copyFile(InputStream sourceFile, File destFile) throws IOException {
 diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/MessageObject.java b/TMessagesProj/src/main/java/org/telegram/messenger/MessageObject.java
-index 7c46423..e9ba7de 100644
+index 7c46423..5bcc235 100644
 --- a/TMessagesProj/src/main/java/org/telegram/messenger/MessageObject.java
 +++ b/TMessagesProj/src/main/java/org/telegram/messenger/MessageObject.java
+@@ -6943,7 +6943,7 @@ public class MessageObject {
+                 type = TYPE_GEO;
+             } else if (isRoundVideo()) {
+                 type = TYPE_ROUND_VIDEO;
+-            } else if (isVideo()) {
++            } else if (isVideo() && !isGroupedVideoFile()) {
+                 type = TYPE_VIDEO;
+             } else if (isVoice()) {
+                 type = TYPE_VOICE;
 @@ -10445,15 +10445,15 @@ public class MessageObject {
          if (SharedConfig.streamAllVideo) {
              return true;
@@ -50,7 +59,8 @@ index 7c46423..e9ba7de 100644
          for (int a = 0; a < document.attributes.size(); a++) {
              TLRPC.DocumentAttribute attribute = document.attributes.get(a);
              if (attribute instanceof TLRPC.TL_documentAttributeVideo) {
-                 return attribute.supports_streaming;
+-                return attribute.supports_streaming;
++                return attribute.supports_streaming || SharedConfig.streamMkv && "video/mp4".equals(document.mime_type);
              }
          }
 -        if (SharedConfig.streamMkv && "video/x-matroska".equals(document.mime_type)) {
@@ -90,6 +100,25 @@ index 7c46423..e9ba7de 100644
      public static boolean isV(String ext) {
          if (ext == null) return true;
          switch (ext.toLowerCase().hashCode()) {
+@@ -11552,8 +11569,17 @@ public class MessageObject {
+         return isMusicMessage(messageOwner) && !isVideo() && !isRoundVideo();
+     }
+ 
++    public boolean isGroupedVideoFile() {
++        TLRPC.Document document = getDocument();
++        if (getGroupId() == 0 || document == null || !isExtraVideoMime(document.mime_type)) return false;
++        for (int a = 0; a < document.attributes.size(); a++) {
++            if (document.attributes.get(a) instanceof TLRPC.TL_documentAttributeVideo) return false;
++        }
++        return true;
++    }
++
+     public boolean isDocument() {
+-        return getDocumentFast() != null && !isVideo() && !isMusic() && !isVoice() && !isAnyKindOfSticker();
++        return getDocumentFast() != null && (isGroupedVideoFile() || !isVideo()) && !isMusic() && !isVoice() && !isAnyKindOfSticker();
+     }
+ 
+     public boolean isVoice() {
 diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/SharedConfig.java b/TMessagesProj/src/main/java/org/telegram/messenger/SharedConfig.java
 index f0c98d1..a3664a0 100644
 --- a/TMessagesProj/src/main/java/org/telegram/messenger/SharedConfig.java
@@ -112,6 +141,28 @@ index f0c98d1..a3664a0 100644
              suggestStickers = preferences.getInt("suggestStickers", 0);
              suggestAnimatedEmoji = preferences.getBoolean("suggestAnimatedEmoji", true);
              overrideDevicePerformanceClass = preferences.getInt("overrideDevicePerformanceClass", -1);
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageCell.java b/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageCell.java
+index a96c7d9..359ffec 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageCell.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageCell.java
+@@ -5551,7 +5551,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
+         } else if (currentMessageObject.type == MessageObject.TYPE_GEO || currentMessageObject.type == MessageObject.TYPE_POLL || currentMessageObject.type == MessageObject.TYPE_STORY || currentMessageObject.type == MessageObject.TYPE_STORY_MENTION) {
+             delegate.didPressImage(this, lastTouchX, lastTouchY, false);
+         } else if (documentAttachType == DOCUMENT_ATTACH_TYPE_DOCUMENT) {
+-            if (buttonState == -1) {
++            if (buttonState == -1 || currentMessageObject.isGroupedVideoFile()) {
+                 delegate.didPressImage(this, lastTouchX, lastTouchY, false);
+             }
+         } else if (currentMessageObject.sponsoredMedia != null) {
+@@ -11354,7 +11354,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
+             }
+             seekBarWaveform.setMessageObject(messageObject);
+             return 0;
+-        } else if (MessageObject.isVideoDocument(documentAttach)) {
++        } else if (MessageObject.isVideoDocument(documentAttach) && !messageObject.isGroupedVideoFile()) {
+             documentAttachType = DOCUMENT_ATTACH_TYPE_VIDEO;
+             if (!messageObject.needDrawBluredPreview()) {
+                 updatePlayingMessageProgress();
 diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Components/EstimatedMkvSeek.java b/TMessagesProj/src/main/java/org/telegram/ui/Components/EstimatedMkvSeek.java
 new file mode 100644
 index 0000000..3781cbd
