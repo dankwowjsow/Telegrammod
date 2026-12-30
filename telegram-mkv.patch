@@ -142,9 +142,36 @@ index f0c98d1..a3664a0 100644
              suggestAnimatedEmoji = preferences.getBoolean("suggestAnimatedEmoji", true);
              overrideDevicePerformanceClass = preferences.getInt("overrideDevicePerformanceClass", -1);
 diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageCell.java b/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageCell.java
-index a96c7d9..359ffec 100644
+index a96c7d9..435eb1c 100644
 --- a/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageCell.java
 +++ b/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageCell.java
+@@ -3420,7 +3420,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
+                     if (drawVideoImageButton) {
+                         didClickedImage();
+                     } else {
+-                        didPressButton(true, false);
++                        pressFileButton();
+                     }
+                     invalidate();
+                 } else if (miniButtonPressed == 1) {
+@@ -3435,7 +3435,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
+                         didClickedImage();
+                     } else if (buttonState == 0) {
+                         playSoundEffect(SoundEffectConstants.CLICK);
+-                        didPressButton(true, false);
++                        pressFileButton();
+                     }
+                     invalidate();
+                 }
+@@ -3501,7 +3501,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
+                 if (event.getAction() == MotionEvent.ACTION_UP) {
+                     buttonPressed = 0;
+                     playSoundEffect(SoundEffectConstants.CLICK);
+-                    didPressButton(true, false);
++                    pressFileButton();
+                     invalidate();
+                 } else if (event.getAction() == MotionEvent.ACTION_CANCEL) {
+                     buttonPressed = 0;
 @@ -5551,7 +5551,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
          } else if (currentMessageObject.type == MessageObject.TYPE_GEO || currentMessageObject.type == MessageObject.TYPE_POLL || currentMessageObject.type == MessageObject.TYPE_STORY || currentMessageObject.type == MessageObject.TYPE_STORY_MENTION) {
              delegate.didPressImage(this, lastTouchX, lastTouchY, false);
@@ -163,6 +190,29 @@ index a96c7d9..359ffec 100644
              documentAttachType = DOCUMENT_ATTACH_TYPE_VIDEO;
              if (!messageObject.needDrawBluredPreview()) {
                  updatePlayingMessageProgress();
+@@ -14449,10 +14449,22 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
+         }
+     }
+ 
++    // Videos in a file list: the round button plays by streaming instead of downloading.
++    private void pressFileButton() {
++        if (buttonState == 0 && currentMessageObject != null && currentMessageObject.isGroupedVideoFile()) {
++            didClickedImage();
++        } else {
++            didPressButton(true, false);
++        }
++    }
++
+     int getIconForCurrentState() {
+         if (currentMessageObject == null || currentMessageObject.hasExtendedMedia()) {
+             return MediaActionDrawable.ICON_NONE;
+         }
++        if (buttonState == 0 && currentMessageObject.isGroupedVideoFile()) {
++            return MediaActionDrawable.ICON_PLAY;
++        }
+         if (documentAttachType == DOCUMENT_ATTACH_TYPE_ROUND && currentMessageObject.isVoiceTranscriptionOpen() && canStreamVideo) {
+             if (buttonState == 1 || buttonState == 4) {
+                 return MediaActionDrawable.ICON_PAUSE;
 diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Components/EstimatedMkvSeek.java b/TMessagesProj/src/main/java/org/telegram/ui/Components/EstimatedMkvSeek.java
 new file mode 100644
 index 0000000..3781cbd
