@@ -342,13 +342,14 @@ index a96c7d9..df9e0aa 100644
              if (buttonState == 1 || buttonState == 4) {
                  return MediaActionDrawable.ICON_PAUSE;
 diff --git a/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
-index 64cc01d..41e3e33 100644
+index 64cc01d..6dd0047 100644
 --- a/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
 +++ b/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
-@@ -43198,6 +43198,10 @@ public class ChatActivity extends BaseFragment implements
+@@ -43198,6 +43198,11 @@ public class ChatActivity extends BaseFragment implements
          @Override
          public void didPressImage(ChatMessageCell cell, float x, float y, boolean fullPreview) {
              MessageObject message = cell.getMessageObject();
++            Episodes.setChat(ChatActivity.this);
 +            if (getParentActivity() != null && (message.isVlcFile() || VlcPlayerActivity.isDownloadedIso(message))) {
 +                VlcPlayerActivity.open(getParentActivity(), message);
 +                return;
@@ -717,20 +718,140 @@ index ebee685..7f71a67 100644
          AndroidUtilities.runOnUIThread(() -> {
              Throwable cause = error.getCause();
              if (cause instanceof MediaCodecDecoderException) {
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Episodes.java b/TMessagesProj/src/main/java/org/telegram/ui/Episodes.java
+new file mode 100644
+index 0000000..0a02f96
+--- /dev/null
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Episodes.java
+@@ -0,0 +1,88 @@
++package org.telegram.ui;
++
++import android.content.Context;
++import android.widget.Toast;
++
++import org.telegram.messenger.AndroidUtilities;
++import org.telegram.messenger.FileLoader;
++import org.telegram.messenger.MessageObject;
++
++import java.lang.ref.WeakReference;
++import java.util.ArrayList;
++import java.util.Collections;
++import java.util.Locale;
++import java.util.regex.Matcher;
++import java.util.regex.Pattern;
++
++/** Previous / next video among the messages the open chat has already loaded. */
++public class Episodes {
++
++    private static WeakReference<ChatActivity> chat = new WeakReference<>(null);
++    private static final Pattern NUMBER = Pattern.compile("\\d+");
++
++    static void setChat(ChatActivity activity) {
++        chat = new WeakReference<>(activity);
++    }
++
++    private static String name(MessageObject m) {
++        String name = m.getDocument() == null ? null : FileLoader.getDocumentFileName(m.getDocument());
++        if (name == null) return "";
++        // checksums and resolutions would break the ordering
++        return name.toLowerCase(Locale.US).replaceAll("\\[[0-9a-f]{8}\\]|\\([0-9a-f]{8}\\)|\\d{3,4}x\\d{3,4}|\\d{3,4}p|10bit|8bit|[xh]\\.?26[45]", "");
++    }
++
++    /** Everything before the first number: usually the series title. */
++    private static String series(String name) {
++        Matcher m = NUMBER.matcher(name);
++        return m.find() ? name.substring(0, m.start()) : name;
++    }
++
++    private static String sortKey(MessageObject message) {
++        Matcher m = NUMBER.matcher(name(message));
++        StringBuffer key = new StringBuffer();
++        while (m.find()) {
++            String digits = "0000000000" + m.group();
++            m.appendReplacement(key, digits.substring(digits.length() - 10));
++        }
++        m.appendTail(key);
++        // videos without a file name keep the order they were posted in
++        return key + String.format(Locale.US, "|%012d", message.getId());
++    }
++
++    /** step is +1 for the next one and -1 for the previous one. */
++    static void play(Context context, MessageObject current, int step) {
++        ChatActivity activity = chat.get();
++        if (activity == null || current == null) return;
++        String series = series(name(current));
++        ArrayList<MessageObject> list = new ArrayList<>();
++        for (MessageObject m : activity.messages) {
++            if (m.getDocument() != null && (m.isVideo() || m.isVlcFile()) && series(name(m)).equals(series)) {
++                list.add(m);
++            }
++        }
++        Collections.sort(list, (a, b) -> sortKey(a).compareTo(sortKey(b)));
++        int index = -1;
++        for (int i = 0; i < list.size(); i++) {
++            if (list.get(i).getId() == current.getId()) index = i;
++        }
++        int target = index + step;
++        if (index < 0 || target < 0 || target >= list.size()) {
++            Toast.makeText(context, step > 0 ? "Não há próximo vídeo carregado no canal" : "Não há vídeo anterior carregado no canal", Toast.LENGTH_SHORT).show();
++            return;
++        }
++        MessageObject next = list.get(target);
++        if (context instanceof VlcPlayerActivity) {
++            ((VlcPlayerActivity) context).finish();
++        } else {
++            PhotoViewer.getInstance().closePhoto(false, false);
++        }
++        AndroidUtilities.runOnUIThread(() -> {
++            if (activity.getParentActivity() == null) return;
++            if (next.isVlcFile()) {
++                VlcPlayerActivity.open(activity.getParentActivity(), next);
++            } else {
++                activity.openPhotoViewerForMessage(null, next);
++            }
++        }, 300);
++    }
++}
 diff --git a/TMessagesProj/src/main/java/org/telegram/ui/PhotoViewer.java b/TMessagesProj/src/main/java/org/telegram/ui/PhotoViewer.java
-index cf5884d..4626162 100644
+index cf5884d..8319e6d 100644
 --- a/TMessagesProj/src/main/java/org/telegram/ui/PhotoViewer.java
 +++ b/TMessagesProj/src/main/java/org/telegram/ui/PhotoViewer.java
-@@ -2152,6 +2152,8 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
+@@ -2152,6 +2152,34 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
      private final static int gallery_menu_chromecast = 24;
      private final static int gallery_menu_create_sticker = 25;
      private final static int gallery_menu_live_captions = 126;
 +    private final static int gallery_menu_tracks = 127;
++    private android.widget.TextView previousVideoButton, nextVideoButton;
++
++    private android.widget.TextView episodeButton(String text, int gravity, int step) {
++        android.widget.TextView button = new android.widget.TextView(parentActivity);
++        button.setText(text);
++        button.setTextColor(0xffffffff);
++        button.setTextSize(22);
++        button.setGravity(Gravity.CENTER);
++        android.graphics.drawable.GradientDrawable circle = new android.graphics.drawable.GradientDrawable();
++        circle.setShape(android.graphics.drawable.GradientDrawable.OVAL);
++        circle.setColor(0x80000000);
++        button.setBackground(circle);
++        button.setOnClickListener(v -> Episodes.play(parentActivity, currentMessageObject, step));
++        containerView.addView(button, LayoutHelper.createFrame(52, 52, gravity | Gravity.CENTER_VERTICAL, 16, 0, 16, 0));
++        return button;
++    }
++
++    private void showEpisodeButtons(boolean show) {
++        if (previousVideoButton == null) {
++            if (!show) return;
++            previousVideoButton = episodeButton("⏮", Gravity.LEFT, -1);
++            nextVideoButton = episodeButton("⏭", Gravity.RIGHT, 1);
++        }
++        previousVideoButton.setVisibility(show ? View.VISIBLE : View.GONE);
++        nextVideoButton.setVisibility(show ? View.VISIBLE : View.GONE);
++    }
 +    private final org.telegram.ui.Components.TrackMenu trackMenu = new org.telegram.ui.Components.TrackMenu();
  
      // Live captions of the video being watched (VideoPlayerCaptions): their item in the player's menu, as in calls
      private org.telegram.ui.Components.VideoPlayerCaptions playerCaptions;
-@@ -5595,6 +5597,8 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
+@@ -5595,6 +5623,8 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                      }
                  } else if (id == gallery_menu_share || id == gallery_menu_share2) {
                      onSharePressed();
@@ -739,7 +860,7 @@ index cf5884d..4626162 100644
                  } else if (id == gallery_menu_openin) {
                      try {
                          if (isEmbedVideo) {
-@@ -5987,6 +5991,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
+@@ -5987,6 +6017,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                  menuItem.toggleSubMenu();
              }
          });
@@ -747,25 +868,35 @@ index cf5884d..4626162 100644
          galleryGap = menuItem.addColoredGap();
          galleryGap.setColor(0xff181818);
          menuItem.addSubItem(gallery_menu_openin, R.drawable.msg_openin, getString(R.string.OpenInExternalApp)).setColors(0xfffafafa, 0xfffafafa);
-@@ -10592,6 +10597,9 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
+@@ -10592,6 +10623,10 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
              if (firstFrameView != null) {
                  firstFrameView.clear();
              }
 +            trackMenu.clear();
 +            org.telegram.ui.Components.TrackMenu.lastError = null;
 +            videoPlayer.cuesListener = cues -> trackMenu.showCues(containerView, cues);
++            showEpisodeButtons(isActionBarVisible && currentMessageObject != null);
              videoPlayer.setDelegate(new VideoPlayer.VideoPlayerDelegate() {
  
                  private boolean firstState = true;
-@@ -11000,6 +11008,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
+@@ -11000,6 +11035,8 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
      }
  
      private void releasePlayer(boolean onClose) {
++        showEpisodeButtons(false);
 +        trackMenu.clear();
          playerCaptionsQualityUri = null;
          AndroidUtilities.cancelRunOnUIThread(retryPlayerCaptionsVideo);
          if (playerCaptions != null) {
-@@ -20764,6 +20773,11 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
+@@ -13433,6 +13470,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
+             return;
+         }
+         final boolean finalShow = show;
++        showEpisodeButtons(finalShow && videoPlayer != null && currentMessageObject != null);
+         if (actionBarAnimator != null) {
+             actionBarAnimator.cancel();
+         }
+@@ -20764,6 +20802,11 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
  
                          videoUrises = new ArrayList<>();
                          videoUrises.addAll(VideoPlayer.getQualities(currentAccount, original, alt_documents, reference, false));
@@ -779,10 +910,10 @@ index cf5884d..4626162 100644
                      }
 diff --git a/TMessagesProj/src/main/java/org/telegram/ui/VlcPlayerActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/VlcPlayerActivity.java
 new file mode 100644
-index 0000000..dff7351
+index 0000000..e2a9579
 --- /dev/null
 +++ b/TMessagesProj/src/main/java/org/telegram/ui/VlcPlayerActivity.java
-@@ -0,0 +1,323 @@
+@@ -0,0 +1,325 @@
 +package org.telegram.ui;
 +
 +import android.app.Activity;
@@ -970,6 +1101,8 @@ index 0000000..dff7351
 +        controls.addView(bar, new LinearLayout.LayoutParams(-1, -2));
 +        LinearLayout buttons = new LinearLayout(this);
 +        buttons.setGravity(Gravity.CENTER);
++        button(buttons, "⏮", v -> Episodes.play(this, message, -1));
++        button(buttons, "⏭", v -> Episodes.play(this, message, 1));
 +        button(buttons, "Play / Pausa", v -> {
 +            if (player.isPlaying()) player.pause(); else player.play();
 +        });
