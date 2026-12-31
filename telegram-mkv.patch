@@ -147,7 +147,7 @@ index ad8d00a..21e4d9c 100644
  
      public static boolean copyFile(InputStream sourceFile, File destFile) throws IOException {
 diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/MessageObject.java b/TMessagesProj/src/main/java/org/telegram/messenger/MessageObject.java
-index 7c46423..24c3043 100644
+index 7c46423..68109c2 100644
 --- a/TMessagesProj/src/main/java/org/telegram/messenger/MessageObject.java
 +++ b/TMessagesProj/src/main/java/org/telegram/messenger/MessageObject.java
 @@ -6943,7 +6943,7 @@ public class MessageObject {
@@ -234,7 +234,7 @@ index 7c46423..24c3043 100644
 +
 +    public boolean isGroupedVideoFile() {
 +        TLRPC.Document document = getDocument();
-+        if (getGroupId() == 0 || document == null || !(isExtraVideoMime(document.mime_type) || "video/mp4".equals(document.mime_type))) return false;
++        if (document == null || !(isExtraVideoMime(document.mime_type) || "video/mp4".equals(document.mime_type))) return false;
 +        for (int a = 0; a < document.attributes.size(); a++) {
 +            if (document.attributes.get(a) instanceof TLRPC.TL_documentAttributeVideo) return false;
 +        }
