@@ -557,10 +557,10 @@ index 0000000..3781cbd
 +}
 diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Components/TrackMenu.java b/TMessagesProj/src/main/java/org/telegram/ui/Components/TrackMenu.java
 new file mode 100644
-index 0000000..08a55f6
+index 0000000..5cafc85
 --- /dev/null
 +++ b/TMessagesProj/src/main/java/org/telegram/ui/Components/TrackMenu.java
-@@ -0,0 +1,107 @@
+@@ -0,0 +1,162 @@
 +package org.telegram.ui.Components;
 +
 +import android.content.Context;
@@ -585,6 +585,59 @@ index 0000000..08a55f6
 +/** Audio and subtitle choice for the video viewer. Text subtitles only (not PGS images). */
 +public class TrackMenu {
 +    private TextView subtitles;
++    private boolean restored;
++
++    private static android.content.SharedPreferences saved() {
++        return org.telegram.messenger.ApplicationLoader.applicationContext.getSharedPreferences("streamgram_tracks", Context.MODE_PRIVATE);
++    }
++
++    private static void remember(int type, Format f) {
++        String key = type == C.TRACK_TYPE_AUDIO ? "audio" : "sub";
++        android.content.SharedPreferences.Editor editor = saved().edit()
++                .putString(key + "_label", f.label).putString(key + "_lang", f.language);
++        if (type == C.TRACK_TYPE_TEXT) editor.putBoolean("sub_off", false);
++        editor.apply();
++    }
++
++    public void newVideo() {
++        restored = false;
++    }
++
++    /** Selects the audio and subtitle chosen last time: same track name first, then same language. */
++    public void restore(VideoPlayer video, Tracks tracks) {
++        if (restored || video.player == null || tracks.getGroups().isEmpty()) return;
++        restored = true;
++        androidx.media3.common.TrackSelectionParameters.Builder params = video.player.getTrackSelectionParameters().buildUpon();
++        for (int type : new int[]{C.TRACK_TYPE_AUDIO, C.TRACK_TYPE_TEXT}) {
++            if (type == C.TRACK_TYPE_TEXT && saved().getBoolean("sub_off", false)) {
++                params.setTrackTypeDisabled(type, true);
++                continue;
++            }
++            String key = type == C.TRACK_TYPE_AUDIO ? "audio" : "sub";
++            String label = saved().getString(key + "_label", null);
++            String lang = saved().getString(key + "_lang", null);
++            Tracks.Group best = null;
++            int bestIndex = 0, bestScore = 0;
++            for (Tracks.Group group : tracks.getGroups()) {
++                if (group.getType() != type) continue;
++                for (int i = 0; i < group.length; i++) {
++                    if (!group.isTrackSupported(i)) continue;
++                    Format f = group.getTrackFormat(i);
++                    int score = (label != null && label.equals(f.label) ? 2 : 0) + (lang != null && lang.equals(f.language) ? 1 : 0);
++                    if (score > bestScore) {
++                        best = group;
++                        bestIndex = i;
++                        bestScore = score;
++                    }
++                }
++            }
++            if (best != null) {
++                params.setTrackTypeDisabled(type, false)
++                        .setOverrideForType(new TrackSelectionOverride(best.getMediaTrackGroup(), bestIndex));
++            }
++        }
++        video.player.setTrackSelectionParameters(params.build());
++    }
 +    public static volatile String lastError;
 +
 +    public void showCues(ViewGroup parent, CueGroup group) {
@@ -639,6 +692,7 @@ index 0000000..08a55f6
 +                    final int index = i;
 +                    actions.add(() -> {
 +                        if (video.player == null) return;
++                        remember(type, f);
 +                        video.player.setTrackSelectionParameters(video.player.getTrackSelectionParameters().buildUpon()
 +                                .setTrackTypeDisabled(type, false)
 +                                .setOverrideForType(new TrackSelectionOverride(group.getMediaTrackGroup(), index))
@@ -649,6 +703,7 @@ index 0000000..08a55f6
 +            names.add("Desligar legendas");
 +            actions.add(() -> {
 +                if (video.player == null) return;
++                saved().edit().putBoolean("sub_off", true).apply();
 +                video.player.setTrackSelectionParameters(video.player.getTrackSelectionParameters().buildUpon()
 +                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build());
 +                clear();
@@ -669,13 +724,14 @@ index 0000000..08a55f6
 +    }
 +}
 diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Components/VideoPlayer.java b/TMessagesProj/src/main/java/org/telegram/ui/Components/VideoPlayer.java
-index ebee685..7f71a67 100644
+index ebee685..e53f229 100644
 --- a/TMessagesProj/src/main/java/org/telegram/ui/Components/VideoPlayer.java
 +++ b/TMessagesProj/src/main/java/org/telegram/ui/Components/VideoPlayer.java
-@@ -163,6 +163,12 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
+@@ -163,6 +163,13 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
      }
  
      public ExoPlayer player;
++    public java.util.function.Consumer<Tracks> tracksListener;
 +    public java.util.function.Consumer<androidx.media3.common.text.CueGroup> cuesListener;
 +
 +    @Override
@@ -685,7 +741,7 @@ index ebee685..7f71a67 100644
      private ExoPlayer audioPlayer;
      private DefaultBandwidthMeter bandwidthMeter;
      private MappingTrackSelector trackSelector;
-@@ -264,7 +270,7 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
+@@ -264,7 +271,7 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
              if (audioVisualizerDelegate != null) {
                  factory = new AudioVisualizerRenderersFactory(ApplicationLoader.applicationContext);
              } else {
@@ -694,7 +750,7 @@ index ebee685..7f71a67 100644
              }
              factory.setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON);
              // factory.setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER);
-@@ -384,6 +390,11 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
+@@ -384,6 +391,11 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
                  }
                  return hlsMediaSourceFactory.createMediaSource(mediaItem);
              default:
@@ -706,7 +762,7 @@ index ebee685..7f71a67 100644
                  if (progressiveMediaSourceFactory == null) {
                      progressiveMediaSourceFactory = new ProgressiveMediaSource.Factory(mediaDataSourceFactory);
                  }
-@@ -1712,6 +1723,11 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
+@@ -1712,6 +1724,11 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
  
      @Override
      public void onPlayerError(PlaybackException error) {
@@ -718,6 +774,16 @@ index ebee685..7f71a67 100644
          AndroidUtilities.runOnUIThread(() -> {
              Throwable cause = error.getCause();
              if (cause instanceof MediaCodecDecoderException) {
+@@ -2019,6 +2036,9 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
+     @Override
+     public void onTracksChanged(Tracks tracks) {
+         Player.Listener.super.onTracksChanged(tracks);
++        if (tracksListener != null) {
++            tracksListener.accept(tracks);
++        }
+         if (onQualityChangeListener != null) {
+             AndroidUtilities.runOnUIThread(onQualityChangeListener);
+         }
 diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Episodes.java b/TMessagesProj/src/main/java/org/telegram/ui/Episodes.java
 new file mode 100644
 index 0000000..0a02f96
@@ -813,15 +879,15 @@ index 0000000..0a02f96
 +    }
 +}
 diff --git a/TMessagesProj/src/main/java/org/telegram/ui/PhotoViewer.java b/TMessagesProj/src/main/java/org/telegram/ui/PhotoViewer.java
-index cf5884d..8319e6d 100644
+index cf5884d..a1a5a12 100644
 --- a/TMessagesProj/src/main/java/org/telegram/ui/PhotoViewer.java
 +++ b/TMessagesProj/src/main/java/org/telegram/ui/PhotoViewer.java
-@@ -2152,6 +2152,34 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
+@@ -2152,6 +2152,52 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
      private final static int gallery_menu_chromecast = 24;
      private final static int gallery_menu_create_sticker = 25;
      private final static int gallery_menu_live_captions = 126;
 +    private final static int gallery_menu_tracks = 127;
-+    private android.widget.TextView previousVideoButton, nextVideoButton;
++    private android.widget.TextView previousVideoButton, nextVideoButton, fileNameView;
 +
 +    private android.widget.TextView episodeButton(String text, int gravity, int step) {
 +        android.widget.TextView button = new android.widget.TextView(parentActivity);
@@ -846,12 +912,30 @@ index cf5884d..8319e6d 100644
 +        }
 +        previousVideoButton.setVisibility(show ? View.VISIBLE : View.GONE);
 +        nextVideoButton.setVisibility(show ? View.VISIBLE : View.GONE);
++        if (fileNameView == null) {
++            fileNameView = new android.widget.TextView(parentActivity);
++            fileNameView.setTextColor(0xffffffff);
++            fileNameView.setTextSize(14);
++            fileNameView.setGravity(Gravity.CENTER);
++            fileNameView.setShadowLayer(6, 0, 0, 0xff000000);
++            containerView.addView(fileNameView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP, 16, 96, 16, 0));
++        }
++        String fileName = currentMessageObject == null || currentMessageObject.getDocument() == null ? null
++                : FileLoader.getDocumentFileName(currentMessageObject.getDocument());
++        fileNameView.setText(fileName);
++        fileNameView.setVisibility(show && fileName != null ? View.VISIBLE : View.GONE);
++        if (show) {
++            // the video view may have been added after these
++            previousVideoButton.bringToFront();
++            nextVideoButton.bringToFront();
++            fileNameView.bringToFront();
++        }
 +    }
 +    private final org.telegram.ui.Components.TrackMenu trackMenu = new org.telegram.ui.Components.TrackMenu();
  
      // Live captions of the video being watched (VideoPlayerCaptions): their item in the player's menu, as in calls
      private org.telegram.ui.Components.VideoPlayerCaptions playerCaptions;
-@@ -5595,6 +5623,8 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
+@@ -5595,6 +5641,8 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                      }
                  } else if (id == gallery_menu_share || id == gallery_menu_share2) {
                      onSharePressed();
@@ -860,7 +944,7 @@ index cf5884d..8319e6d 100644
                  } else if (id == gallery_menu_openin) {
                      try {
                          if (isEmbedVideo) {
-@@ -5987,6 +6017,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
+@@ -5987,6 +6035,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                  menuItem.toggleSubMenu();
              }
          });
@@ -868,7 +952,7 @@ index cf5884d..8319e6d 100644
          galleryGap = menuItem.addColoredGap();
          galleryGap.setColor(0xff181818);
          menuItem.addSubItem(gallery_menu_openin, R.drawable.msg_openin, getString(R.string.OpenInExternalApp)).setColors(0xfffafafa, 0xfffafafa);
-@@ -10592,6 +10623,10 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
+@@ -10592,6 +10641,13 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
              if (firstFrameView != null) {
                  firstFrameView.clear();
              }
@@ -876,10 +960,13 @@ index cf5884d..8319e6d 100644
 +            org.telegram.ui.Components.TrackMenu.lastError = null;
 +            videoPlayer.cuesListener = cues -> trackMenu.showCues(containerView, cues);
 +            showEpisodeButtons(isActionBarVisible && currentMessageObject != null);
++            trackMenu.newVideo();
++            final VideoPlayer restoring = videoPlayer;
++            restoring.tracksListener = tracks -> trackMenu.restore(restoring, tracks);
              videoPlayer.setDelegate(new VideoPlayer.VideoPlayerDelegate() {
  
                  private boolean firstState = true;
-@@ -11000,6 +11035,8 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
+@@ -11000,6 +11056,8 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
      }
  
      private void releasePlayer(boolean onClose) {
@@ -888,7 +975,7 @@ index cf5884d..8319e6d 100644
          playerCaptionsQualityUri = null;
          AndroidUtilities.cancelRunOnUIThread(retryPlayerCaptionsVideo);
          if (playerCaptions != null) {
-@@ -13433,6 +13470,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
+@@ -13433,6 +13491,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
              return;
          }
          final boolean finalShow = show;
@@ -896,7 +983,7 @@ index cf5884d..8319e6d 100644
          if (actionBarAnimator != null) {
              actionBarAnimator.cancel();
          }
-@@ -20764,6 +20802,11 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
+@@ -20764,6 +20823,11 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
  
                          videoUrises = new ArrayList<>();
                          videoUrises.addAll(VideoPlayer.getQualities(currentAccount, original, alt_documents, reference, false));
@@ -910,10 +997,10 @@ index cf5884d..8319e6d 100644
                      }
 diff --git a/TMessagesProj/src/main/java/org/telegram/ui/VlcPlayerActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/VlcPlayerActivity.java
 new file mode 100644
-index 0000000..e2a9579
+index 0000000..9b8e8ac
 --- /dev/null
 +++ b/TMessagesProj/src/main/java/org/telegram/ui/VlcPlayerActivity.java
-@@ -0,0 +1,325 @@
+@@ -0,0 +1,349 @@
 +package org.telegram.ui;
 +
 +import android.app.Activity;
@@ -970,7 +1057,7 @@ index 0000000..e2a9579
 +    private SeekBar bar;
 +    private TextView time;
 +    private LinearLayout controls;
-+    private boolean dragging;
++    private boolean dragging, restored;
 +    private ServerSocket server;
 +    private final String token = UUID.randomUUID().toString();
 +    private final ArrayList<FileStreamLoadOperation> streams = new ArrayList<>();
@@ -1092,6 +1179,10 @@ index 0000000..e2a9579
 +        controls.setOrientation(LinearLayout.VERTICAL);
 +        controls.setBackgroundColor(0x99000000);
 +        controls.setPadding(24, 16, 24, 48);
++        TextView name = new TextView(this);
++        name.setTextColor(Color.WHITE);
++        name.setText(FileLoader.getDocumentFileName(message.getDocument()));
++        controls.addView(name);
 +        time = new TextView(this);
 +        time.setTextColor(Color.WHITE);
 +        time.setText("Carregando…");
@@ -1169,6 +1260,8 @@ index 0000000..e2a9579
 +        }
 +        new AlertDialog.Builder(this).setTitle(title).setItems(names, (d, which) -> {
 +            if (audio) player.setAudioTrack(list[which].id); else player.setSpuTrack(list[which].id);
++            getSharedPreferences("streamgram_tracks", MODE_PRIVATE).edit()
++                    .putString(audio ? "vlc_audio" : "vlc_sub", list[which].name).apply();
 +        }).show();
 +    }
 +
@@ -1185,6 +1278,19 @@ index 0000000..e2a9579
 +        new AlertDialog.Builder(this).setTitle("Títulos").setItems(names, (d, which) -> player.setTitle(which)).show();
 +    }
 +
++    /** Selects the track with the same name as the one chosen last time. */
++    private void restore(String key, boolean audio) {
++        String wanted = getSharedPreferences("streamgram_tracks", MODE_PRIVATE).getString(key, null);
++        MediaPlayer.TrackDescription[] list = audio ? player.getAudioTracks() : player.getSpuTracks();
++        if (wanted == null || list == null) return;
++        for (MediaPlayer.TrackDescription track : list) {
++            if (wanted.equals(track.name)) {
++                if (audio) player.setAudioTrack(track.id); else player.setSpuTrack(track.id);
++                return;
++            }
++        }
++    }
++
 +    private static String clock(long ms) {
 +        long s = Math.max(0, ms) / 1000;
 +        return String.format(java.util.Locale.US, "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60);
@@ -1193,6 +1299,11 @@ index 0000000..e2a9579
 +    private void onEvent(int type) {
 +        if (player == null) return;
 +        if (type == MediaPlayer.Event.TimeChanged || type == MediaPlayer.Event.PositionChanged) {
++            if (!restored && player.getTime() > 0) {
++                restored = true;
++                restore("vlc_audio", true);
++                restore("vlc_sub", false);
++            }
 +            time.setText(clock(player.getTime()) + " / " + clock(player.getLength()));
 +            if (!dragging) bar.setProgress((int) (player.getPosition() * 1000));
 +        } else if (type == MediaPlayer.Event.EncounteredError) {
