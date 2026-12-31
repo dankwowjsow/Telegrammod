@@ -342,14 +342,14 @@ index a96c7d9..df9e0aa 100644
              if (buttonState == 1 || buttonState == 4) {
                  return MediaActionDrawable.ICON_PAUSE;
 diff --git a/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
-index 64cc01d..06b99c7 100644
+index 64cc01d..41e3e33 100644
 --- a/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
 +++ b/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
 @@ -43198,6 +43198,10 @@ public class ChatActivity extends BaseFragment implements
          @Override
          public void didPressImage(ChatMessageCell cell, float x, float y, boolean fullPreview) {
              MessageObject message = cell.getMessageObject();
-+            if (message.isVlcFile() && getParentActivity() != null) {
++            if (getParentActivity() != null && (message.isVlcFile() || VlcPlayerActivity.isDownloadedIso(message))) {
 +                VlcPlayerActivity.open(getParentActivity(), message);
 +                return;
 +            }
@@ -779,10 +779,10 @@ index cf5884d..4626162 100644
                      }
 diff --git a/TMessagesProj/src/main/java/org/telegram/ui/VlcPlayerActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/VlcPlayerActivity.java
 new file mode 100644
-index 0000000..074962e
+index 0000000..dff7351
 --- /dev/null
 +++ b/TMessagesProj/src/main/java/org/telegram/ui/VlcPlayerActivity.java
-@@ -0,0 +1,290 @@
+@@ -0,0 +1,323 @@
 +package org.telegram.ui;
 +
 +import android.app.Activity;
@@ -844,6 +844,15 @@ index 0000000..074962e
 +    private final String token = UUID.randomUUID().toString();
 +    private final ArrayList<FileStreamLoadOperation> streams = new ArrayList<>();
 +
++    /** A DVD image can't be streamed: only a completely downloaded one is opened here. */
++    public static boolean isDownloadedIso(MessageObject message) {
++        if (message == null || message.getDocument() == null) return false;
++        String name = FileLoader.getDocumentFileName(message.getDocument());
++        if (name == null || !name.toLowerCase(java.util.Locale.US).endsWith(".iso")) return false;
++        File file = FileLoader.getInstance(message.currentAccount).getPathToMessage(message.messageOwner);
++        return file != null && file.exists() && file.length() == message.getDocument().size;
++    }
++
 +    public static void open(Context context, MessageObject message) {
 +        pending = message;
 +        context.startActivity(new Intent(context, VlcPlayerActivity.class));
@@ -862,7 +871,10 @@ index 0000000..074962e
 +        try {
 +            vlc = new LibVLC(this, new ArrayList<>());
 +            player = new MediaPlayer(vlc);
-+            Media media = new Media(vlc, source());
++            Uri uri = source();
++            // DVD image: play the titles directly, without the disc menu.
++            if (isDownloadedIso(message)) uri = uri.buildUpon().scheme("dvdsimple").build();
++            Media media = new Media(vlc, uri);
 +            media.setHWDecoderEnabled(true, false);
 +            media.addOption(":network-caching=3000");
 +            player.setMedia(media);
@@ -964,6 +976,14 @@ index 0000000..074962e
 +        button(buttons, "Áudio", v -> tracks("Áudio", true));
 +        button(buttons, "Legendas", v -> tracks("Legendas", false));
 +        controls.addView(buttons);
++        if (isDownloadedIso(message)) {
++            LinearLayout disc = new LinearLayout(this);
++            disc.setGravity(Gravity.CENTER);
++            button(disc, "Títulos", v -> titles());
++            button(disc, "◀ Capítulo", v -> player.setChapter(Math.max(0, player.getChapter() - 1)));
++            button(disc, "Capítulo ▶", v -> player.setChapter(player.getChapter() + 1));
++            controls.addView(disc);
++        }
 +        root.addView(controls, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
 +        video.setOnClickListener(v -> toggleControls());
 +        root.setOnClickListener(v -> toggleControls());
@@ -1017,6 +1037,19 @@ index 0000000..074962e
 +        new AlertDialog.Builder(this).setTitle(title).setItems(names, (d, which) -> {
 +            if (audio) player.setAudioTrack(list[which].id); else player.setSpuTrack(list[which].id);
 +        }).show();
++    }
++
++    private void titles() {
++        MediaPlayer.Title[] list = player.getTitles();
++        if (list == null || list.length == 0) {
++            Toast.makeText(this, "Nenhum título encontrado", Toast.LENGTH_SHORT).show();
++            return;
++        }
++        CharSequence[] names = new CharSequence[list.length];
++        for (int i = 0; i < list.length; i++) {
++            names[i] = (i == player.getTitle() ? "✓ " : "") + "Título " + (i + 1) + " (" + clock(list[i].duration) + ")";
++        }
++        new AlertDialog.Builder(this).setTitle("Títulos").setItems(names, (d, which) -> player.setTitle(which)).show();
 +    }
 +
 +    private static String clock(long ms) {
