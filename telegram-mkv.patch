@@ -557,10 +557,10 @@ index 0000000..3781cbd
 +}
 diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Components/TrackMenu.java b/TMessagesProj/src/main/java/org/telegram/ui/Components/TrackMenu.java
 new file mode 100644
-index 0000000..5cafc85
+index 0000000..33fffc8
 --- /dev/null
 +++ b/TMessagesProj/src/main/java/org/telegram/ui/Components/TrackMenu.java
-@@ -0,0 +1,162 @@
+@@ -0,0 +1,217 @@
 +package org.telegram.ui.Components;
 +
 +import android.content.Context;
@@ -584,7 +584,6 @@ index 0000000..5cafc85
 +
 +/** Audio and subtitle choice for the video viewer. Text subtitles only (not PGS images). */
 +public class TrackMenu {
-+    private TextView subtitles;
 +    private boolean restored;
 +
 +    private static android.content.SharedPreferences saved() {
@@ -640,41 +639,97 @@ index 0000000..5cafc85
 +    }
 +    public static volatile String lastError;
 +
-+    public void showCues(ViewGroup parent, CueGroup group) {
-+        StringBuilder text = new StringBuilder();
++    private static final String DRAWING = "(?m)^\\s*m -?[\\d.]+ -?[\\d.]+(\\s+([mnlbspc]|-?[\\d.]+))*\\s*$";
++    private android.widget.FrameLayout overlay;
++    private final ArrayList<TextView> lines = new ArrayList<>();
++
++    /** Dialogue goes together at the bottom; signs and screens keep the place the subtitle file gave them. */
++    public void showCues(ViewGroup parent, View video, CueGroup group) {
++        StringBuilder bottomText = new StringBuilder();
++        java.util.LinkedHashMap<String, StringBuilder> texts = new java.util.LinkedHashMap<>();
++        java.util.HashMap<String, Cue> places = new java.util.HashMap<>();
 +        for (Cue cue : group.cues) {
 +            if (cue.text == null) continue;
-+            if (text.length() > 0) text.append('\n');
-+            text.append(cue.text);
++            // ASS vector shapes are not text
++            String text = cue.text.toString().replaceAll(DRAWING, "").trim();
++            if (text.isEmpty()) continue;
++            boolean placed = cue.line != Cue.DIMEN_UNSET && cue.lineType == Cue.LINE_TYPE_FRACTION;
++            boolean centered = cue.position == Cue.DIMEN_UNSET || Math.abs(cue.position - 0.5f) < 0.15f;
++            if (!placed || (cue.line >= 0.85f && centered)) {
++                if (bottomText.length() > 0) bottomText.append('\n');
++                bottomText.append(text);
++                continue;
++            }
++            String key = Math.round(cue.line * 50) + ":" + Math.round(cue.position * 50);
++            StringBuilder same = texts.get(key);
++            if (same == null) {
++                texts.put(key, new StringBuilder(text));
++                places.put(key, cue);
++            } else {
++                same.append('\n').append(text);
++            }
 +        }
-+        if (subtitles == null) {
-+            if (text.length() == 0) return;
-+            subtitles = new TextView(parent.getContext());
-+            subtitles.setTextColor(Color.WHITE);
-+            subtitles.setTextSize(18);
-+            subtitles.setGravity(Gravity.CENTER);
-+            subtitles.setShadowLayer(6, 0, 0, Color.BLACK);
-+            parent.addView(subtitles, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.BOTTOM, 16, 0, 16, 96));
++        if (overlay == null) {
++            if (bottomText.length() == 0 && texts.isEmpty()) return;
++            overlay = new android.widget.FrameLayout(parent.getContext());
++            parent.addView(overlay, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
 +        }
-+        // Sideways: bigger text, close to the bottom edge. Upright: below the picture, as before.
-+        boolean landscape = parent.getWidth() > parent.getHeight();
-+        if (landscape) {
-+            subtitles.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, parent.getHeight() * 0.07f);
-+        } else {
-+            subtitles.setTextSize(18);
++        overlay.setVisibility(View.VISIBLE);
++        for (TextView line : lines) line.setVisibility(View.GONE);
++
++        int width = parent.getWidth(), height = parent.getHeight();
++        int vx = video == null ? 0 : video.getLeft(), vy = video == null ? 0 : video.getTop();
++        int vw = video == null || video.getWidth() == 0 ? width : video.getWidth();
++        int vh = video == null || video.getHeight() == 0 ? height : video.getHeight();
++        int used = 0;
++        for (java.util.Map.Entry<String, StringBuilder> entry : texts.entrySet()) {
++            Cue cue = places.get(entry.getKey());
++            TextView view = line(used++, entry.getValue(), vh * 0.05f, vw);
++            float x = cue.position == Cue.DIMEN_UNSET ? 0.5f : cue.position;
++            float dx = cue.position == Cue.DIMEN_UNSET || cue.positionAnchor == Cue.ANCHOR_TYPE_MIDDLE ? 0.5f
++                    : cue.positionAnchor == Cue.ANCHOR_TYPE_END ? 1f : 0f;
++            float dy = cue.lineAnchor == Cue.ANCHOR_TYPE_MIDDLE ? 0.5f : cue.lineAnchor == Cue.ANCHOR_TYPE_END ? 1f : 0f;
++            place(view, vx + x * vw - dx * view.getMeasuredWidth(), vy + cue.line * vh - dy * view.getMeasuredHeight(),
++                    vx, vy, vw, vh);
 +        }
-+        ViewGroup.MarginLayoutParams params = (ViewGroup.MarginLayoutParams) subtitles.getLayoutParams();
-+        int bottom = landscape ? Math.round(parent.getHeight() * 0.05f) : Math.round(96 * parent.getResources().getDisplayMetrics().density);
-+        if (params.bottomMargin != bottom) {
-+            params.bottomMargin = bottom;
-+            subtitles.setLayoutParams(params);
++        if (bottomText.length() > 0) {
++            // Sideways: bigger text, close to the bottom edge. Upright: below the picture.
++            boolean landscape = width > height;
++            float density = parent.getResources().getDisplayMetrics().density;
++            float size = landscape ? height * 0.065f : 18 * parent.getResources().getDisplayMetrics().scaledDensity;
++            TextView view = line(used, bottomText, size, width - Math.round(32 * density));
++            int margin = landscape ? Math.round(height * 0.05f) : Math.round(96 * density);
++            view.setTranslationX((width - view.getMeasuredWidth()) / 2f);
++            view.setTranslationY(height - margin - view.getMeasuredHeight());
 +        }
-+        subtitles.setText(text);
-+        subtitles.setVisibility(text.length() == 0 ? View.GONE : View.VISIBLE);
++    }
++
++    private TextView line(int index, CharSequence text, float sizePx, int maxWidth) {
++        while (lines.size() <= index) {
++            TextView view = new TextView(overlay.getContext());
++            view.setTextColor(Color.WHITE);
++            view.setGravity(Gravity.CENTER);
++            view.setShadowLayer(6, 0, 0, Color.BLACK);
++            overlay.addView(view, new android.widget.FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.LEFT));
++            lines.add(view);
++        }
++        TextView view = lines.get(index);
++        view.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, sizePx);
++        view.setMaxWidth(maxWidth);
++        view.setText(text);
++        view.setVisibility(View.VISIBLE);
++        view.measure(View.MeasureSpec.makeMeasureSpec(maxWidth, View.MeasureSpec.AT_MOST),
++                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
++        return view;
++    }
++
++    private void place(TextView view, float x, float y, int vx, int vy, int vw, int vh) {
++        view.setTranslationX(Math.max(vx, Math.min(x, vx + vw - view.getMeasuredWidth())));
++        view.setTranslationY(Math.max(vy, Math.min(y, vy + vh - view.getMeasuredHeight())));
 +    }
 +
 +    public void clear() {
-+        if (subtitles != null) subtitles.setVisibility(View.GONE);
++        if (overlay != null) overlay.setVisibility(View.GONE);
 +    }
 +
 +    public AlertDialog.Builder dialog(Context context, VideoPlayer video) {
@@ -879,7 +934,7 @@ index 0000000..0a02f96
 +    }
 +}
 diff --git a/TMessagesProj/src/main/java/org/telegram/ui/PhotoViewer.java b/TMessagesProj/src/main/java/org/telegram/ui/PhotoViewer.java
-index cf5884d..a1a5a12 100644
+index cf5884d..7847f13 100644
 --- a/TMessagesProj/src/main/java/org/telegram/ui/PhotoViewer.java
 +++ b/TMessagesProj/src/main/java/org/telegram/ui/PhotoViewer.java
 @@ -2152,6 +2152,52 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
@@ -958,7 +1013,7 @@ index cf5884d..a1a5a12 100644
              }
 +            trackMenu.clear();
 +            org.telegram.ui.Components.TrackMenu.lastError = null;
-+            videoPlayer.cuesListener = cues -> trackMenu.showCues(containerView, cues);
++            videoPlayer.cuesListener = cues -> trackMenu.showCues(containerView, aspectRatioFrameLayout, cues);
 +            showEpisodeButtons(isActionBarVisible && currentMessageObject != null);
 +            trackMenu.newVideo();
 +            final VideoPlayer restoring = videoPlayer;
@@ -966,6 +1021,15 @@ index cf5884d..a1a5a12 100644
              videoPlayer.setDelegate(new VideoPlayer.VideoPlayerDelegate() {
  
                  private boolean firstState = true;
+@@ -10795,7 +10851,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
+         } else if (savedLooping != null) {
+             playerLooping = savedLooping;
+         } else {
+-            playerLooping = (currentMessageObject != null && currentMessageObject.getDuration() <= 30) || (pageBlocksAdapter != null && pageBlocksAdapter.isHardwarePlayer(currentIndex));
++            playerLooping = (currentMessageObject != null && currentMessageObject.getDuration() > 0 && currentMessageObject.getDuration() <= 30) || (pageBlocksAdapter != null && pageBlocksAdapter.isHardwarePlayer(currentIndex));
+         }
+         videoPlayerControlFrameLayout.setSeekBarTransitionEnabled(playerLooping);
+         videoPlayer.setLooping(playerLooping);
 @@ -11000,6 +11056,8 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
      }
  
