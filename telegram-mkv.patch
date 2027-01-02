@@ -342,7 +342,7 @@ index a96c7d9..df9e0aa 100644
              if (buttonState == 1 || buttonState == 4) {
                  return MediaActionDrawable.ICON_PAUSE;
 diff --git a/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
-index 64cc01d..6dd0047 100644
+index 64cc01d..bde65b3 100644
 --- a/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
 +++ b/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
 @@ -43198,6 +43198,11 @@ public class ChatActivity extends BaseFragment implements
@@ -350,7 +350,7 @@ index 64cc01d..6dd0047 100644
          public void didPressImage(ChatMessageCell cell, float x, float y, boolean fullPreview) {
              MessageObject message = cell.getMessageObject();
 +            Episodes.setChat(ChatActivity.this);
-+            if (getParentActivity() != null && (message.isVlcFile() || VlcPlayerActivity.isDownloadedIso(message))) {
++            if (getParentActivity() != null && VlcPlayerActivity.handles(message)) {
 +                VlcPlayerActivity.open(getParentActivity(), message);
 +                return;
 +            }
@@ -557,10 +557,10 @@ index 0000000..3781cbd
 +}
 diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Components/TrackMenu.java b/TMessagesProj/src/main/java/org/telegram/ui/Components/TrackMenu.java
 new file mode 100644
-index 0000000..ad9f471
+index 0000000..e67f8fa
 --- /dev/null
 +++ b/TMessagesProj/src/main/java/org/telegram/ui/Components/TrackMenu.java
-@@ -0,0 +1,224 @@
+@@ -0,0 +1,233 @@
 +package org.telegram.ui.Components;
 +
 +import android.content.Context;
@@ -585,6 +585,7 @@ index 0000000..ad9f471
 +/** Audio and subtitle choice for the video viewer. Text subtitles only (not PGS images). */
 +public class TrackMenu {
 +    private boolean restored;
++    public Runnable openInVlc;
 +
 +    private static android.content.SharedPreferences saved() {
 +        return org.telegram.messenger.ApplicationLoader.applicationContext.getSharedPreferences("streamgram_tracks", Context.MODE_PRIVATE);
@@ -682,7 +683,11 @@ index 0000000..ad9f471
 +        if (video != null && video.getWidth() > 0) {
 +            int[] at = new int[2], origin = new int[2];
 +            video.getLocationOnScreen(at);
-+            parent.getLocationOnScreen(origin);
++            if (overlay.isLaidOut()) {
++                overlay.getLocationOnScreen(origin);
++            } else {
++                parent.getLocationOnScreen(origin);
++            }
 +            vx = at[0] - origin[0];
 +            vy = at[1] - origin[1];
 +        }
@@ -780,6 +785,10 @@ index 0000000..ad9f471
 +            builder.setTitle("Diagnóstico");
 +            return builder;
 +        }
++        if (openInVlc != null) {
++            names.add("Abrir MKV no VLC (legendas completas)");
++            actions.add(openInVlc);
++        }
 +        builder.setTitle("Áudio e legendas");
 +        builder.setItems(names.toArray(new CharSequence[0]), (d, which) -> actions.get(which).run());
 +        return builder;
@@ -848,7 +857,7 @@ index ebee685..e53f229 100644
          }
 diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Episodes.java b/TMessagesProj/src/main/java/org/telegram/ui/Episodes.java
 new file mode 100644
-index 0000000..0a02f96
+index 0000000..4de5b63
 --- /dev/null
 +++ b/TMessagesProj/src/main/java/org/telegram/ui/Episodes.java
 @@ -0,0 +1,88 @@
@@ -932,7 +941,7 @@ index 0000000..0a02f96
 +        }
 +        AndroidUtilities.runOnUIThread(() -> {
 +            if (activity.getParentActivity() == null) return;
-+            if (next.isVlcFile()) {
++            if (VlcPlayerActivity.handles(next)) {
 +                VlcPlayerActivity.open(activity.getParentActivity(), next);
 +            } else {
 +                activity.openPhotoViewerForMessage(null, next);
@@ -941,7 +950,7 @@ index 0000000..0a02f96
 +    }
 +}
 diff --git a/TMessagesProj/src/main/java/org/telegram/ui/PhotoViewer.java b/TMessagesProj/src/main/java/org/telegram/ui/PhotoViewer.java
-index cf5884d..7847f13 100644
+index cf5884d..5b922b8 100644
 --- a/TMessagesProj/src/main/java/org/telegram/ui/PhotoViewer.java
 +++ b/TMessagesProj/src/main/java/org/telegram/ui/PhotoViewer.java
 @@ -2152,6 +2152,52 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
@@ -997,16 +1006,23 @@ index cf5884d..7847f13 100644
  
      // Live captions of the video being watched (VideoPlayerCaptions): their item in the player's menu, as in calls
      private org.telegram.ui.Components.VideoPlayerCaptions playerCaptions;
-@@ -5595,6 +5641,8 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
+@@ -5595,6 +5641,15 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                      }
                  } else if (id == gallery_menu_share || id == gallery_menu_share2) {
                      onSharePressed();
 +                } else if (id == gallery_menu_tracks) {
++                    final MessageObject vlcShown = currentMessageObject;
++                    final android.app.Activity vlcHost = parentActivity;
++                    trackMenu.openInVlc = vlcShown == null || vlcShown.getDocument() == null || !"video/x-matroska".equals(vlcShown.getDocument().mime_type) ? null : () -> {
++                        VlcPlayerActivity.setVlcForMkv(true);
++                        closePhoto(false, false);
++                        AndroidUtilities.runOnUIThread(() -> VlcPlayerActivity.open(vlcHost, vlcShown), 300);
++                    };
 +                    showAlertDialog(trackMenu.dialog(parentActivity, videoPlayer));
                  } else if (id == gallery_menu_openin) {
                      try {
                          if (isEmbedVideo) {
-@@ -5987,6 +6035,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
+@@ -5987,6 +6042,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                  menuItem.toggleSubMenu();
              }
          });
@@ -1014,7 +1030,7 @@ index cf5884d..7847f13 100644
          galleryGap = menuItem.addColoredGap();
          galleryGap.setColor(0xff181818);
          menuItem.addSubItem(gallery_menu_openin, R.drawable.msg_openin, getString(R.string.OpenInExternalApp)).setColors(0xfffafafa, 0xfffafafa);
-@@ -10592,6 +10641,13 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
+@@ -10592,6 +10648,13 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
              if (firstFrameView != null) {
                  firstFrameView.clear();
              }
@@ -1028,7 +1044,7 @@ index cf5884d..7847f13 100644
              videoPlayer.setDelegate(new VideoPlayer.VideoPlayerDelegate() {
  
                  private boolean firstState = true;
-@@ -10795,7 +10851,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
+@@ -10795,7 +10858,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
          } else if (savedLooping != null) {
              playerLooping = savedLooping;
          } else {
@@ -1037,7 +1053,7 @@ index cf5884d..7847f13 100644
          }
          videoPlayerControlFrameLayout.setSeekBarTransitionEnabled(playerLooping);
          videoPlayer.setLooping(playerLooping);
-@@ -11000,6 +11056,8 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
+@@ -11000,6 +11063,8 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
      }
  
      private void releasePlayer(boolean onClose) {
@@ -1046,7 +1062,7 @@ index cf5884d..7847f13 100644
          playerCaptionsQualityUri = null;
          AndroidUtilities.cancelRunOnUIThread(retryPlayerCaptionsVideo);
          if (playerCaptions != null) {
-@@ -13433,6 +13491,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
+@@ -13433,6 +13498,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
              return;
          }
          final boolean finalShow = show;
@@ -1054,7 +1070,7 @@ index cf5884d..7847f13 100644
          if (actionBarAnimator != null) {
              actionBarAnimator.cancel();
          }
-@@ -20764,6 +20823,11 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
+@@ -20764,6 +20830,11 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
  
                          videoUrises = new ArrayList<>();
                          videoUrises.addAll(VideoPlayer.getQualities(currentAccount, original, alt_documents, reference, false));
@@ -1068,10 +1084,10 @@ index cf5884d..7847f13 100644
                      }
 diff --git a/TMessagesProj/src/main/java/org/telegram/ui/VlcPlayerActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/VlcPlayerActivity.java
 new file mode 100644
-index 0000000..9b8e8ac
+index 0000000..965abef
 --- /dev/null
 +++ b/TMessagesProj/src/main/java/org/telegram/ui/VlcPlayerActivity.java
-@@ -0,0 +1,349 @@
+@@ -0,0 +1,379 @@
 +package org.telegram.ui;
 +
 +import android.app.Activity;
@@ -1140,6 +1156,23 @@ index 0000000..9b8e8ac
 +        if (name == null || !name.toLowerCase(java.util.Locale.US).endsWith(".iso")) return false;
 +        File file = FileLoader.getInstance(message.currentAccount).getPathToMessage(message.messageOwner);
 +        return file != null && file.exists() && file.length() == message.getDocument().size;
++    }
++
++    private static android.content.SharedPreferences options() {
++        return org.telegram.messenger.ApplicationLoader.applicationContext.getSharedPreferences("streamgram_tracks", MODE_PRIVATE);
++    }
++
++    static void setVlcForMkv(boolean enabled) {
++        options().edit().putBoolean("vlc_mkv", enabled).apply();
++    }
++
++    private static boolean isMkv(MessageObject message) {
++        return message.getDocument() != null && "video/x-matroska".equals(message.getDocument().mime_type);
++    }
++
++    /** Whether this message opens here instead of in the Telegram viewer. */
++    static boolean handles(MessageObject message) {
++        return message.isVlcFile() || isDownloadedIso(message) || isMkv(message) && options().getBoolean("vlc_mkv", false);
 +    }
 +
 +    public static void open(Context context, MessageObject message) {
@@ -1271,6 +1304,16 @@ index 0000000..9b8e8ac
 +        button(buttons, "Áudio", v -> tracks("Áudio", true));
 +        button(buttons, "Legendas", v -> tracks("Legendas", false));
 +        controls.addView(buttons);
++        if (isMkv(message)) {
++            LinearLayout back = new LinearLayout(this);
++            back.setGravity(Gravity.CENTER);
++            button(back, "Voltar a usar o player padrão", v -> {
++                setVlcForMkv(false);
++                Toast.makeText(this, "Abra o vídeo de novo", Toast.LENGTH_SHORT).show();
++                finish();
++            });
++            controls.addView(back);
++        }
 +        if (isDownloadedIso(message)) {
 +            LinearLayout disc = new LinearLayout(this);
 +            disc.setGravity(Gravity.CENTER);
@@ -1311,7 +1354,10 @@ index 0000000..9b8e8ac
 +        Button button = new Button(this);
 +        button.setText(text);
 +        button.setOnClickListener(listener);
-+        row.addView(button);
++        button.setAllCaps(false);
++        button.setTextSize(12);
++        button.setPadding(0, 0, 0, 0);
++        row.addView(button, new LinearLayout.LayoutParams(0, -2, 1));
 +    }
 +
 +    private void toggleControls() {
