@@ -557,7 +557,7 @@ index 0000000..3781cbd
 +}
 diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Components/TrackMenu.java b/TMessagesProj/src/main/java/org/telegram/ui/Components/TrackMenu.java
 new file mode 100644
-index 0000000..e67f8fa
+index 0000000..d599f3e
 --- /dev/null
 +++ b/TMessagesProj/src/main/java/org/telegram/ui/Components/TrackMenu.java
 @@ -0,0 +1,233 @@
@@ -786,7 +786,7 @@ index 0000000..e67f8fa
 +            return builder;
 +        }
 +        if (openInVlc != null) {
-+            names.add("Abrir MKV no VLC (legendas completas)");
++            names.add("Voltar a usar o VLC");
 +            actions.add(openInVlc);
 +        }
 +        builder.setTitle("Áudio e legendas");
@@ -1084,10 +1084,10 @@ index cf5884d..5b922b8 100644
                      }
 diff --git a/TMessagesProj/src/main/java/org/telegram/ui/VlcPlayerActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/VlcPlayerActivity.java
 new file mode 100644
-index 0000000..965abef
+index 0000000..8230d22
 --- /dev/null
 +++ b/TMessagesProj/src/main/java/org/telegram/ui/VlcPlayerActivity.java
-@@ -0,0 +1,379 @@
+@@ -0,0 +1,428 @@
 +package org.telegram.ui;
 +
 +import android.app.Activity;
@@ -1163,16 +1163,22 @@ index 0000000..965abef
 +    }
 +
 +    static void setVlcForMkv(boolean enabled) {
-+        options().edit().putBoolean("vlc_mkv", enabled).apply();
++        options().edit().putBoolean("vlc_main", enabled).apply();
 +    }
 +
-+    private static boolean isMkv(MessageObject message) {
-+        return message.getDocument() != null && "video/x-matroska".equals(message.getDocument().mime_type);
++    /** Films and episodes: files sent as video files, or videos longer than five minutes. Clips and GIFs stay in Telegram. */
++    private static boolean isMainVideo(MessageObject message) {
++        if (message.getDocument() == null || message.isGif() || message.isRoundVideo() || message.isSecretMedia()
++                || org.telegram.messenger.DialogObject.isEncryptedDialog(message.getDialogId())) {
++            return false;
++        }
++        return message.isGroupedVideoFile() || message.isVideo()
++                && ("video/x-matroska".equals(message.getDocument().mime_type) || message.getDuration() > 300);
 +    }
 +
 +    /** Whether this message opens here instead of in the Telegram viewer. */
 +    static boolean handles(MessageObject message) {
-+        return message.isVlcFile() || isDownloadedIso(message) || isMkv(message) && options().getBoolean("vlc_mkv", false);
++        return message.isVlcFile() || isDownloadedIso(message) || options().getBoolean("vlc_main", true) && isMainVideo(message);
 +    }
 +
 +    public static void open(Context context, MessageObject message) {
@@ -1189,6 +1195,9 @@ index 0000000..965abef
 +            return;
 +        }
 +        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
++        if (message.messageOwner.noforwards || org.telegram.messenger.MessagesController.getInstance(message.currentAccount).isChatNoForwards(-message.getDialogId())) {
++            getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
++        }
 +        buildViews();
 +        try {
 +            vlc = new LibVLC(this, new ArrayList<>());
@@ -1297,23 +1306,26 @@ index 0000000..965abef
 +        LinearLayout buttons = new LinearLayout(this);
 +        buttons.setGravity(Gravity.CENTER);
 +        button(buttons, "⏮", v -> Episodes.play(this, message, -1));
-+        button(buttons, "⏭", v -> Episodes.play(this, message, 1));
++        button(buttons, "−10 s", v -> skip(-10_000));
 +        button(buttons, "Play / Pausa", v -> {
 +            if (player.isPlaying()) player.pause(); else player.play();
++            scheduleHide();
 +        });
-+        button(buttons, "Áudio", v -> tracks("Áudio", true));
-+        button(buttons, "Legendas", v -> tracks("Legendas", false));
++        button(buttons, "+10 s", v -> skip(10_000));
++        button(buttons, "⏭", v -> Episodes.play(this, message, 1));
 +        controls.addView(buttons);
-+        if (isMkv(message)) {
-+            LinearLayout back = new LinearLayout(this);
-+            back.setGravity(Gravity.CENTER);
-+            button(back, "Voltar a usar o player padrão", v -> {
++        LinearLayout options = new LinearLayout(this);
++        options.setGravity(Gravity.CENTER);
++        button(options, "Áudio", v -> tracks("Áudio", true));
++        button(options, "Legendas", v -> tracks("Legendas", false));
++        if (isMainVideo(message)) {
++            button(options, "Player antigo", v -> {
 +                setVlcForMkv(false);
 +                Toast.makeText(this, "Abra o vídeo de novo", Toast.LENGTH_SHORT).show();
 +                finish();
 +            });
-+            controls.addView(back);
 +        }
++        controls.addView(options);
 +        if (isDownloadedIso(message)) {
 +            LinearLayout disc = new LinearLayout(this);
 +            disc.setGravity(Gravity.CENTER);
@@ -1334,11 +1346,13 @@ index 0000000..965abef
 +            @Override
 +            public void onStartTrackingTouch(SeekBar seekBar) {
 +                dragging = true;
++                controls.removeCallbacks(hide);
 +            }
 +
 +            @Override
 +            public void onStopTrackingTouch(SeekBar seekBar) {
 +                dragging = false;
++                scheduleHide();
 +                // Some old files have no known length: then seek by position.
 +                if (player.getLength() > 0) {
 +                    player.setTime(player.getLength() * seekBar.getProgress() / 1000);
@@ -1360,8 +1374,43 @@ index 0000000..965abef
 +        row.addView(button, new LinearLayout.LayoutParams(0, -2, 1));
 +    }
 +
++    private final Runnable hide = () -> {
++        if (player != null && player.isPlaying() && !dragging) controls.setVisibility(View.GONE);
++    };
++
++    private void scheduleHide() {
++        controls.removeCallbacks(hide);
++        controls.postDelayed(hide, 5000);
++    }
++
 +    private void toggleControls() {
 +        controls.setVisibility(controls.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
++        scheduleHide();
++        hideSystemBars();
++    }
++
++    private void skip(long ms) {
++        long target = Math.max(0, player.getTime() + ms);
++        if (player.getLength() > 0) target = Math.min(target, player.getLength() - 1000);
++        player.setTime(target);
++        scheduleHide();
++    }
++
++    /** Full screen: the phone's buttons only come back with a swipe from the edge, and hide again. */
++    private void hideSystemBars() {
++        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
++                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_FULLSCREEN
++                | View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
++                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
++    }
++
++    @Override
++    public void onWindowFocusChanged(boolean hasFocus) {
++        super.onWindowFocusChanged(hasFocus);
++        if (hasFocus && controls != null) {
++            hideSystemBars();
++            scheduleHide();
++        }
 +    }
 +
 +    private void tracks(String title, boolean audio) {
