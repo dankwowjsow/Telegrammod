@@ -557,10 +557,10 @@ index 0000000..3781cbd
 +}
 diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Components/TrackMenu.java b/TMessagesProj/src/main/java/org/telegram/ui/Components/TrackMenu.java
 new file mode 100644
-index 0000000..33fffc8
+index 0000000..ad9f471
 --- /dev/null
 +++ b/TMessagesProj/src/main/java/org/telegram/ui/Components/TrackMenu.java
-@@ -0,0 +1,217 @@
+@@ -0,0 +1,224 @@
 +package org.telegram.ui.Components;
 +
 +import android.content.Context;
@@ -678,7 +678,14 @@ index 0000000..33fffc8
 +        for (TextView line : lines) line.setVisibility(View.GONE);
 +
 +        int width = parent.getWidth(), height = parent.getHeight();
-+        int vx = video == null ? 0 : video.getLeft(), vy = video == null ? 0 : video.getTop();
++        int vx = 0, vy = 0;
++        if (video != null && video.getWidth() > 0) {
++            int[] at = new int[2], origin = new int[2];
++            video.getLocationOnScreen(at);
++            parent.getLocationOnScreen(origin);
++            vx = at[0] - origin[0];
++            vy = at[1] - origin[1];
++        }
 +        int vw = video == null || video.getWidth() == 0 ? width : video.getWidth();
 +        int vh = video == null || video.getHeight() == 0 ? height : video.getHeight();
 +        int used = 0;
@@ -697,9 +704,9 @@ index 0000000..33fffc8
 +            boolean landscape = width > height;
 +            float density = parent.getResources().getDisplayMetrics().density;
 +            float size = landscape ? height * 0.065f : 18 * parent.getResources().getDisplayMetrics().scaledDensity;
-+            TextView view = line(used, bottomText, size, width - Math.round(32 * density));
++            TextView view = line(used, bottomText, size, vw - Math.round(32 * density));
 +            int margin = landscape ? Math.round(height * 0.05f) : Math.round(96 * density);
-+            view.setTranslationX((width - view.getMeasuredWidth()) / 2f);
++            view.setTranslationX(vx + (vw - view.getMeasuredWidth()) / 2f);
 +            view.setTranslationY(height - margin - view.getMeasuredHeight());
 +        }
 +    }
